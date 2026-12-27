@@ -1,0 +1,356 @@
+{
+  "ch302": {
+    "labeledSpeakerHealth": {
+      "underrunCount": 2,
+      "underrunTotalMs": 0,
+      "lastUnderrunAtMs": null,
+      "intentionalRestCount": 0,
+      "captureMode": "off",
+      "latencyHintSec": 0.03,
+      "status": "degraded",
+      "measurementPoint": "speaker_output_timing"
+    },
+    "separateMeasurementPoints": {
+      "internal_mix": 1,
+      "master_post_limiter": 1,
+      "speaker_output_timing": 1,
+      "decoded_capture": 1
+    }
+  },
+  "ch303": {
+    "captureModeFor": {
+      "off": "off",
+      "wav": "wav",
+      "wav_video": "wav_video"
+    },
+    "scenarios": [
+      {
+        "name": "two-beat and one-beat intentional rests",
+        "gaps": [
+          1000,
+          500
+        ],
+        "reports": [
+          {
+            "underrunCount": 0,
+            "underrunTotalMs": 0,
+            "lastUnderrunAtMs": null,
+            "intentionalRestCount": 2,
+            "captureMode": "off",
+            "latencyHintSec": 0.03,
+            "status": "healthy"
+          },
+          {
+            "underrunCount": 0,
+            "underrunTotalMs": 0,
+            "lastUnderrunAtMs": null,
+            "intentionalRestCount": 2,
+            "captureMode": "wav",
+            "latencyHintSec": 0.03,
+            "status": "healthy"
+          },
+          {
+            "underrunCount": 0,
+            "underrunTotalMs": 0,
+            "lastUnderrunAtMs": null,
+            "intentionalRestCount": 2,
+            "captureMode": "wav_video",
+            "latencyHintSec": 0.03,
+            "status": "healthy"
+          }
+        ]
+      },
+      {
+        "name": "Silent Night Shift release 2 x 53 ms? split 53 + 80 ms",
+        "gaps": [
+          53,
+          80
+        ],
+        "reports": [
+          {
+            "underrunCount": 2,
+            "underrunTotalMs": 200,
+            "lastUnderrunAtMs": 2300,
+            "intentionalRestCount": 0,
+            "captureMode": "off",
+            "latencyHintSec": 0.03,
+            "status": "degraded"
+          },
+          {
+            "underrunCount": 2,
+            "underrunTotalMs": 200,
+            "lastUnderrunAtMs": 2300,
+            "intentionalRestCount": 0,
+            "captureMode": "wav",
+            "latencyHintSec": 0.03,
+            "status": "degraded"
+          },
+          {
+            "underrunCount": 2,
+            "underrunTotalMs": 200,
+            "lastUnderrunAtMs": 2300,
+            "intentionalRestCount": 0,
+            "captureMode": "wav_video",
+            "latencyHintSec": 0.03,
+            "status": "degraded"
+          }
+        ]
+      },
+      {
+        "name": "Silent Night Shift take-1 80 ms gap",
+        "gaps": [
+          80
+        ],
+        "reports": [
+          {
+            "underrunCount": 1,
+            "underrunTotalMs": 100,
+            "lastUnderrunAtMs": 1300,
+            "intentionalRestCount": 0,
+            "captureMode": "off",
+            "latencyHintSec": 0.03,
+            "status": "degraded"
+          },
+          {
+            "underrunCount": 1,
+            "underrunTotalMs": 100,
+            "lastUnderrunAtMs": 1300,
+            "intentionalRestCount": 0,
+            "captureMode": "wav",
+            "latencyHintSec": 0.03,
+            "status": "degraded"
+          },
+          {
+            "underrunCount": 1,
+            "underrunTotalMs": 100,
+            "lastUnderrunAtMs": 1300,
+            "intentionalRestCount": 0,
+            "captureMode": "wav_video",
+            "latencyHintSec": 0.03,
+            "status": "degraded"
+          }
+        ]
+      },
+      {
+        "name": "controlled 250 ms gap plus 2200 ms stall",
+        "gaps": [
+          250,
+          2200
+        ],
+        "reports": [
+          {
+            "underrunCount": 2,
+            "underrunTotalMs": 2500,
+            "lastUnderrunAtMs": 4600,
+            "intentionalRestCount": 0,
+            "captureMode": "off",
+            "latencyHintSec": 0.03,
+            "status": "stalled"
+          },
+          {
+            "underrunCount": 2,
+            "underrunTotalMs": 2500,
+            "lastUnderrunAtMs": 4600,
+            "intentionalRestCount": 0,
+            "captureMode": "wav",
+            "latencyHintSec": 0.03,
+            "status": "stalled"
+          },
+          {
+            "underrunCount": 2,
+            "underrunTotalMs": 2500,
+            "lastUnderrunAtMs": 4600,
+            "intentionalRestCount": 0,
+            "captureMode": "wav_video",
+            "latencyHintSec": 0.03,
+            "status": "stalled"
+          }
+        ]
+      }
+    ]
+  },
+  "ch304": {
+    "declaredRest900ms": {
+      "underrunCount": 0,
+      "underrunTotalMs": 0,
+      "lastUnderrunAtMs": null,
+      "intentionalRestCount": 1,
+      "captureMode": "off",
+      "latencyHintSec": 0.03,
+      "status": "healthy"
+    },
+    "offBeat700msGap": {
+      "underrunCount": 1,
+      "underrunTotalMs": 700,
+      "lastUnderrunAtMs": 800,
+      "intentionalRestCount": 0,
+      "captureMode": "off",
+      "latencyHintSec": 0.03,
+      "status": "degraded"
+    },
+    "stallOngoingBeforeSoundReturns": {
+      "underrunCount": 1,
+      "underrunTotalMs": 2600,
+      "lastUnderrunAtMs": 2700,
+      "intentionalRestCount": 0,
+      "captureMode": "off",
+      "latencyHintSec": 0.03,
+      "status": "stalled"
+    },
+    "stallClosedAfterSoundReturns": {
+      "underrunCount": 1,
+      "underrunTotalMs": 2700,
+      "lastUnderrunAtMs": 2800,
+      "intentionalRestCount": 0,
+      "captureMode": "off",
+      "latencyHintSec": 0.03,
+      "status": "stalled"
+    }
+  },
+  "ch305": {
+    "ticks": 300,
+    "frameBudgetMs": 100,
+    "controlledLoadArithmeticOpsPerTick": 2000,
+    "msPerTick": 4.298,
+    "heapDeltaKiB": 6670.5,
+    "kibPerTick": 22.23
+  },
+  "ch307": {
+    "take1": {
+      "subDb": -48.9,
+      "lowMidDb": -6.1,
+      "mixLoudness": -4.7,
+      "warning": true,
+      "silentStems": []
+    },
+    "release": {
+      "subDb": -6.1,
+      "lowMidDb": -6.1,
+      "mixLoudness": -3.2,
+      "warning": false,
+      "silentStems": []
+    },
+    "breakdown": {
+      "subDb": -49,
+      "lowMidDb": -29,
+      "mixLoudness": -26.2,
+      "warning": false,
+      "silentStems": [
+        "bass"
+      ]
+    }
+  },
+  "ch308": {
+    "clean": {
+      "live": {
+        "frames": 96000,
+        "sampleRate": 48000,
+        "channels": 2,
+        "peakDbfs": -3.0980393476346837,
+        "rmsDbfs": -7.087447677280311,
+        "approximateTruePeakDbfs": -3.0980393476346837,
+        "clippedSamples": 0,
+        "clickCount": 0,
+        "maxAdjacentDelta": 0.5876,
+        "pumpingDb": 16.8
+      },
+      "deltas": {
+        "levelDb": 0,
+        "peakDb": 0,
+        "truePeakDb": 0,
+        "clippedSamples": 0,
+        "clicks": 0,
+        "pumpingDb": 0
+      },
+      "checks": {
+        "masterPeakWithinCeiling": true,
+        "decodedPeakWithinCeiling": true,
+        "noClipping": true,
+        "levelMatch": true,
+        "peakMatch": true,
+        "noExtraClicks": true
+      },
+      "passed": true,
+      "note": "True peak is a 4x linearly oversampled estimate, not ITU-R BS.1770-4 gated true peak. Later mastering stays out of technical scoring."
+    },
+    "dirty": {
+      "decoded": {
+        "frames": 96000,
+        "sampleRate": 48000,
+        "channels": 2,
+        "peakDbfs": 0,
+        "rmsDbfs": -4.164653148618325,
+        "approximateTruePeakDbfs": 0,
+        "clippedSamples": 4,
+        "clickCount": 4,
+        "maxAdjacentDelta": 1.0744,
+        "pumpingDb": 16.8
+      },
+      "deltas": {
+        "levelDb": 2.92,
+        "peakDb": 3.1,
+        "truePeakDb": 3.1,
+        "clippedSamples": 4,
+        "clicks": 4,
+        "pumpingDb": 0
+      },
+      "checks": {
+        "masterPeakWithinCeiling": true,
+        "decodedPeakWithinCeiling": false,
+        "noClipping": false,
+        "levelMatch": false,
+        "peakMatch": false,
+        "noExtraClicks": false
+      },
+      "passed": false
+    },
+    "steady220HzPumpingDb": 0.2
+  },
+  "ch310": {
+    "beforeAfterDelta": {
+      "requestId": "req-37",
+      "affectedPart": "bass",
+      "actualBar": 37,
+      "deltaLufs": 35.6,
+      "deltaSubDb": 35.5,
+      "uncertainty": "low"
+    },
+    "described": {
+      "requestId": "req-37",
+      "affectedPart": "bass",
+      "actualBar": 37,
+      "deltaLufs": 35.6,
+      "deltaSubDb": 35.5,
+      "uncertainty": "low",
+      "coverageRatio": 0.75,
+      "sampleAgeMs": 0
+    },
+    "staleDuringReconnect": true,
+    "meta": {
+      "tapPoint": "pre_limiter",
+      "windowSec": 8,
+      "ageMs": 0,
+      "coverageRatio": 0.75,
+      "missingSamples": [],
+      "silentStems": []
+    }
+  },
+  "ch309": {
+    "cueId": "cue-ch309",
+    "isolatedGraph": true,
+    "previewPeakDbfs": -6.02,
+    "masterPeakBeforeDbfs": null,
+    "masterPeakAfterDbfs": null,
+    "masterBleed": 0,
+    "masterBleedDbfs": null,
+    "objectUrlsRevoked": 1,
+    "passed": true,
+    "masterBleedDbfsLabel": "-Infinity",
+    "masterPeakBeforeDbfsLabel": "-Infinity",
+    "masterPeakAfterDbfsLabel": "-Infinity",
+    "isCuePreviewIsolated": true,
+    "remainingObjectUrls": 0,
+    "sharedContextWouldBeIsolated": false,
+    "sharedSessionRevokeCount": 0
+  }
+}

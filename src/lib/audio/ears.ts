@@ -144,6 +144,13 @@ export function fohBandsOf(list: readonly Moment[]): FohBandsV3 {
     return { sub: bandDb(avg[0]), lowMid: bandDb(avg[1]), mid: bandDb(avg[2]), high: bandDb(avg[3]) };
 }
 
+/** CH3.10: before/after feedback enriched with the reading's coverage and sample age, without altering the frozen contract. */
+export function describeBeforeAfterDelta(summary: HearingV3Summary): (BeforeAfterCueDelta & { coverageRatio: number; sampleAgeMs: number }) | null {
+    const delta = summary.beforeAfterDelta;
+    if (!delta) return null;
+    return { ...delta, coverageRatio: summary.meta.coverageRatio, sampleAgeMs: summary.meta.ageMs };
+}
+
 /** What a cue changed: which part, at which bar, and how much the mix moved before vs after. */
 export interface CueMarker {
     requestId?: string;

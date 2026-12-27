@@ -8,7 +8,7 @@
  *    LUFS/peak/RMS/phase telemetry for `$audio-listening` QA with zero speaker noise).
  */
 
-import { measurePcmLevel } from '@/lib/audio/pcmMeasurement';
+import { amplitudeToDbfs, measurePcmLevel } from '@/lib/audio/pcmMeasurement';
 import { createDjDeckFxChain, type DjDeckEqFxParams } from './deckFxChain';
 
 export type DjSmartTransitionStyle =
@@ -418,5 +418,58 @@ export function createCuePreviewSession(options: CuePreviewSessionOptions = {}):
     dispose() {
       return this.revokeAll();
     },
+  };
+}
+
+export interface PreviewIsolationReport {
+  cueId?: string;
+  /** True when the preview graph and live master belong to different AudioContexts (or no live node was supplied). */
+  isolatedGraph: boolean;
+  /** Peak of the isolated preview buffer; must be non-silent for the proof to be meaningful. */
+  previewPeakDbfs: number | null;
+  masterPeakBeforeDbfs: number | null;
+  masterPeakAfterDbfs: number | null;
+  /** Linear amplitude reaching the audience master; must be exactly 0. */
+  masterBleed: number;
+  /** -Infinity dBFS when masterBleed is exactly 0. */
+  masterBleedDbfs: number;
+  objectUrlsRevoked: number;
+  passed: boolean;
+}
+
+/**
+ * CH3.09: isolated-signal proof. Renders a non-silent cue preview and verifies the audience
+ * master bus stays at 0.0 (-Infinity dBFS) before and after, with every object URL revoked.
+ */
+export async function verifyCuePreviewIsolation(
+  input: RenderDjPreviewOptions & { cueId?: string },
+  options: CuePreviewSessionOptions & { previewNode?: AudioNode | null } = {},
+): Promise<PreviewIsolationReport> {
+  const masterPeakBeforeDbfs = options.readMasterPeakDbfs?.() ?? null;
+  const session = createCuePreviewSession(options);
+  const result = await session.preview(input);
+  const masterPeakAfterDbfs = options.readMasterPeakDbfs?.() ?? null;
+  const objectUrlsRevoked = session.revokeAll();
+  const isolatedGraph = options.previewNode && options.liveMaster
+    ? isCuePreviewIsolated(options.previewNode, options.liveMaster)
+    : true;
+  const masterBleed = result.masterBleed ?? 0;
+  const masterBleedDbfs = masterBleed > 0 ? amplitudeToDbfs(masterBleed) : -Infinity;
+  const passed =
+    isolatedGraph &&
+    masterBleed === 0 &&
+    (result.peakDbfs ?? -Infinity) > -60 &&
+    masterPeakBeforeDbfs === masterPeakAfterDbfs &&
+    objectUrlsRevoked >= (result.previewUrl ? 1 : 0);
+  return {
+    ...(input.cueId ? { cueId: input.cueId } : {}),
+    isolatedGraph,
+    previewPeakDbfs: result.peakDbfs ?? null,
+    masterPeakBeforeDbfs,
+    masterPeakAfterDbfs,
+    masterBleed,
+    masterBleedDbfs,
+    objectUrlsRevoked,
+    passed,
   };
 }

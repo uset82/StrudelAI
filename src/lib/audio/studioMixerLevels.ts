@@ -15,6 +15,29 @@ export type MeterMeasurementPoint =
     | 'code_orbit'
     | 'code_stem';
 
+/**
+ * CH3.02: the four canonical measurement points. Every reading carries one of these labels;
+ * later mastering is never merged into technical scoring.
+ */
+export const CH3_MEASUREMENT_POINTS = [
+    'internal_mix',
+    'master_post_limiter',
+    'speaker_output_timing',
+    'decoded_capture',
+] as const;
+export type Ch3MeasurementPoint = (typeof CH3_MEASUREMENT_POINTS)[number];
+
+export const MEASUREMENT_POINT_DESCRIPTIONS: Record<Ch3MeasurementPoint, string> = {
+    internal_mix: 'Pre-limiter Code/DJ internal mix and stems; useful for balance, never for audience loudness.',
+    master_post_limiter: 'Live stereo master after the -1 dBFS brickwall limiter; the technical scoring reference.',
+    speaker_output_timing: 'Speaker-clock timing and underrun/rest classification; separates hardware stalls from musical rests.',
+    decoded_capture: 'Decoded WAV recording of the audience master; checked against live master, never replaced by later mastering.',
+};
+
+export function isCh3MeasurementPoint(value: unknown): value is Ch3MeasurementPoint {
+    return typeof value === 'string' && (CH3_MEASUREMENT_POINTS as readonly string[]).includes(value);
+}
+
 export interface MeterReadingMetadata {
     measurementPoint: MeterMeasurementPoint;
     /** Time window spanned by the PCM sample buffer, in seconds. */

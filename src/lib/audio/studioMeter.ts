@@ -1,5 +1,6 @@
 import * as superdough from 'superdough';
 import type { InstrumentType } from '@/types/sonic';
+import type { SpeakerHealthReport } from '@/lib/dj/dj4Contracts';
 import {
     sampleMeterTaps,
     sampleMeterTapsLabeled,
@@ -8,6 +9,7 @@ import {
     type LabeledLevelReading,
     type LabeledTapSnapshot,
     type MeterMeasurementPoint,
+    type Ch3MeasurementPoint,
 } from './studioMixerLevels';
 
 export const STUDIO_ORBITS: Record<InstrumentType, number> = {
@@ -208,4 +210,28 @@ export function readStudioMixerLevelsLabeled(
         const tap = source && outputTaps.get(source);
         return tap ? stereoTaps.get(tap) : undefined;
     }, measurementPoint);
+}
+
+/** CH3.02: label a speaker-clock health report without altering the frozen SpeakerHealthReport shape. */
+export function labelSpeakerHealth(report: SpeakerHealthReport): SpeakerHealthReport & { measurementPoint: 'speaker_output_timing' } {
+    return { ...report, measurementPoint: 'speaker_output_timing' };
+}
+
+/** CH3.02: a distinct bucket for each of the four measurement points; never merges later mastering into scoring. */
+export function separateMeasurementPoints<T extends { measurementPoint?: unknown }>(
+    readings: readonly T[],
+): Record<Ch3MeasurementPoint, T[]> {
+    const buckets: Record<Ch3MeasurementPoint, T[]> = {
+        internal_mix: [],
+        master_post_limiter: [],
+        speaker_output_timing: [],
+        decoded_capture: [],
+    };
+    for (const reading of readings) {
+        if (reading.measurementPoint === 'internal_mix') buckets.internal_mix.push(reading);
+        else if (reading.measurementPoint === 'master_post_limiter') buckets.master_post_limiter.push(reading);
+        else if (reading.measurementPoint === 'speaker_output_timing') buckets.speaker_output_timing.push(reading);
+        else if (reading.measurementPoint === 'decoded_capture') buckets.decoded_capture.push(reading);
+    }
+    return buckets;
 }
