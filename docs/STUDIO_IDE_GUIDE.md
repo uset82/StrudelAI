@@ -422,7 +422,7 @@ node tools/studio-hosted/live-cli.mjs --port 3859 call --tool hosted_studio_hud 
 ### Evidence commands
 
 ```powershell
-npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 21/21
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 24/24
 npx tsx --test --test-force-exit test_studio_hosted_mcp.ts                        # 7/7 (32 tools)
 npx tsx --test --test-force-exit test_studio_hosted_v12.ts                        # 14/14
 node --test "tools/studio-hosted/tests/*.test.mjs"                                # 104: 99 pass, 5 skipped, 0 fail
@@ -432,6 +432,6 @@ npx tsc --noEmit                                                                
 ### Not tested here
 
 - Real ZCode, WorkBuddy, DeepSeek, Cursor, Claude Code, Codex or VS Code app sessions (no app UI/config parser/model loop was launched). Untested = not supported.
-- `hosted_take_control` behaviour (catalog membership only in this pass).
+- `hosted_take_control` is covered over HTTP MCP (receipt, delivery, ack → `applied`, `control` scope) and the CLI `take-control` alias; the real browser Performer UI was not launched.
 - Real browser championship runs, real Demucs/generative engines, and per-IDE model loops.
 - `SegmentedLatencyBreakdown` is computed by `live-cli timeline` from a take log; it is not embedded in tool receipts.

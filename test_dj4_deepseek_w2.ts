@@ -761,6 +761,7 @@ test('v1.4 MCP tools over the real hosted route: HUD, crate browse, preview, dec
             assert.equal((await callErrCode(readOnly.client, 'hosted_bundle_schedule', { idempotencyKey: 'ro-bundle', targetBar: 8, deckOps: [{ deck: 'A', action: 'play' }] })).code, 'insufficient_scope');
             assert.equal((await callErrCode(readOnly.client, 'hosted_cue_replace', { requestId: 'cue-ro', source: 's("bd*4")' })).code, 'insufficient_scope');
             assert.equal((await callErrCode(readOnly.client, 'hosted_cue_cancel', { requestId: 'cue-ro' })).code, 'insufficient_scope');
+            assert.equal((await callErrCode(readOnly.client, 'hosted_take_control', { action: 'go_back' })).code, 'insufficient_scope');
             // read tools still work with read scope.
             const roHud = await callOk(readOnly.client, 'hosted_studio_hud', {});
             assert.equal(roHud.protocolVersion, '1.4');
@@ -991,6 +992,29 @@ test('HTTP MCP, stdio mcp-server.mjs and live-cli.mjs parity: same HUD, deck tra
         assert.equal(cliCancelDelivered.type, 'cue');
         assert.equal(cliCancelDelivered.action, 'cancel');
         assert.equal(cliCancelDelivered.cueId, 'parity-cue-2');
+
+        // CLI take-control (CH2.10 recovery): `take-control go_back` maps to hosted_take_control
+        // with control scope and delivers one take_control command.
+        const cliTakeRun = await runNodeCli([
+            join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'),
+            '--port',
+            String(cliPort),
+            'take-control',
+            'go_back',
+            '--request-id',
+            'parity-take-goback',
+            '--bars',
+            '4',
+        ]);
+        assert.equal(cliTakeRun.code, 0, cliTakeRun.stdout + cliTakeRun.stderr);
+        const cliTake = JSON.parse(cliTakeRun.stdout).result;
+        assert.equal(cliTake.requestId, 'parity-take-goback');
+        assert.equal(cliTake.status, 'pending');
+        const cliTakeDelivered = (await deliver(cliOwner)).find((cmd: any) => cmd.requestId === 'parity-take-goback')?.command;
+        assert.ok(cliTakeDelivered, 'CLI take-control must be delivered');
+        assert.equal(cliTakeDelivered.type, 'take_control');
+        assert.equal(cliTakeDelivered.action, 'go_back');
+        assert.equal(cliTakeDelivered.bars, 4);
     } finally {
         stdio.close();
         if (bridgeProc) {
@@ -2631,6 +2655,121 @@ test('CH2.11 client idempotency and retries: a lost reply, a slow model and an i
             assert.equal(deliveredFor(repSync, 'lost-reply-replace')[0].command.v14.kind, 'cue_control');
         } finally {
             await client.close();
+        }
+    } finally {
+        await harness.close();
+    }
+});
+
+// ── CH2.10 / CH2.04 support: hosted_take_control (recovery, start, stop, save_loop) ──────────
+
+test('hosted_take_control over HTTP MCP: control scope required, idempotent receipts, go_back/start/stop/save_loop fields, one delivery and startup ack+applied', async () => {
+    const harness = await makeHostedHarness();
+    try {
+        const { client } = await harness.connectHttp('ds-w2-take-control');
+        try {
+            const snap = baseTakeStatus({ performer: { active: true, clientLabel: 'DS-W2' }, nextCues: [] });
+            const owner = await harness.startOwner({ takeStatus: snap, projectId: 'ds-w2-take-control' });
+            const paired = await callOk(client, 'hosted_pair_redeem', { code: owner.code });
+            assert.deepEqual(paired.scopes, ['read', 'draft', 'perform', 'control']);
+
+            // go_back (recovery): pending receipt with an explicit requestId and no invented targetBar.
+            const goBack = await callOk(client, 'hosted_take_control', { requestId: 'tc-goback', action: 'go_back', bars: 5 });
+            assert.equal(goBack.requestId, 'tc-goback');
+            assert.equal(goBack.status, 'pending');
+            assert.equal(goBack.targetBar, undefined);
+            assert.ok(typeof goBack.expiresAt === 'number');
+
+            // Duplicate submission / retry: same requestId + same command returns the SAME receipt and
+            // never creates a second command or extends the original expiry.
+            harness.bumpNow(400);
+            const goBackRetry = await callOk(client, 'hosted_take_control', { requestId: 'tc-goback', action: 'go_back', bars: 5 });
+            assert.equal(goBackRetry.requestId, 'tc-goback');
+            assert.equal(goBackRetry.expiresAt, goBack.expiresAt, 'a retry must not extend or replace the original command');
+            assert.equal(goBackRetry.status, 'pending');
+            // Same requestId with a different command -> request_conflict; the original is untouched.
+            assert.equal((await callErrCode(client, 'hosted_take_control', { requestId: 'tc-goback', action: 'save_loop' })).code, 'request_conflict');
+            // Invalid input is rejected before storing anything.
+            assert.equal((await callErrCode(client, 'hosted_take_control', { action: 'dance' })).code, 'invalid_input');
+            assert.equal((await callErrCode(client, 'hosted_take_control', { action: 'go_back', bars: 0 })).code, 'invalid_input');
+            assert.equal((await callErrCode(client, 'hosted_take_control', { action: 'go_back', unexpected: true })).code, 'invalid_input');
+
+            // Owner sync delivers the go_back command once per requestId; a second pre-ack sync
+            // redelivers the same requestId (at-least-once), never a duplicate move.
+            const deliveredFor = (sync: any, requestId: string) => (sync.commands ?? []).filter((cmd: any) => cmd.requestId === requestId);
+            const sync1 = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            const goBackCmds = deliveredFor(sync1, 'tc-goback');
+            assert.equal(goBackCmds.length, 1);
+            assert.equal(goBackCmds[0].command.type, 'take_control');
+            assert.equal(goBackCmds[0].command.action, 'go_back');
+            assert.equal(goBackCmds[0].command.bars, 5);
+            const sync2 = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            assert.equal(deliveredFor(sync2, 'tc-goback').length, 1, 'at-least-once redelivery repeats the same requestId, never a duplicate move');
+
+            // Recovery completes: scheduled -> applied (actualBar reported by the browser). A retry
+            // afterwards reads the applied state and never re-schedules the move.
+            const ackApplied = await harness.syncSnapshot(owner, snap, {
+                maxCommands: 8,
+                commandAcks: [{ requestId: 'tc-goback', status: 'scheduled' }],
+                commandUpdates: [{ requestId: 'tc-goback', status: 'applied', actualBar: 7 }],
+            });
+            assert.deepEqual(ackApplied.commandAckResults, [{ requestId: 'tc-goback', accepted: true }]);
+            assert.deepEqual(ackApplied.commandUpdateResults, [{ requestId: 'tc-goback', accepted: true, status: 'applied' }]);
+            const status = await callOk(client, 'hosted_command_status', { requestId: 'tc-goback' });
+            assert.equal(status.status, 'applied');
+            assert.equal(status.actualBar, 7);
+            const goBackAfterApplied = await callOk(client, 'hosted_take_control', { requestId: 'tc-goback', action: 'go_back', bars: 5 });
+            assert.equal(goBackAfterApplied.status, 'applied');
+            assert.equal(goBackAfterApplied.actualBar, 7);
+            assert.equal(goBackAfterApplied.expiresAt, goBack.expiresAt);
+            const sync3 = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            assert.equal(deliveredFor(sync3, 'tc-goback').length, 0, 'an acked command is never redelivered');
+
+            // start / stop / save_loop pass their optional fields through unchanged.
+            const start = await callOk(client, 'hosted_take_control', { requestId: 'tc-start', action: 'start', bpm: 128, bars: 32, checkTake: true, tailSeconds: 4 });
+            assert.equal(start.requestId, 'tc-start');
+            assert.equal(start.status, 'pending');
+            const startSync = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            const startCmds = deliveredFor(startSync, 'tc-start');
+            assert.equal(startCmds.length, 1);
+            assert.deepEqual(startCmds[0].command, { type: 'take_control', action: 'start', bars: 32, tailSeconds: 4, bpm: 128, checkTake: true });
+            // DJ4.07 startup move: ack scheduled + update applied in the SAME sync is coherent for
+            // `start` too (expectsCommandUpdate covers every take_control action, not only go_back).
+            const started = await harness.syncSnapshot(owner, snap, {
+                maxCommands: 8,
+                commandAcks: [{ requestId: 'tc-start', status: 'scheduled' }],
+                commandUpdates: [{ requestId: 'tc-start', status: 'applied', actualBar: 6 }],
+            });
+            assert.deepEqual(started.commandAckResults, [{ requestId: 'tc-start', accepted: true }]);
+            assert.deepEqual(started.commandUpdateResults, [{ requestId: 'tc-start', accepted: true, status: 'applied' }]);
+            const startStatus = await callOk(client, 'hosted_command_status', { requestId: 'tc-start' });
+            assert.equal(startStatus.status, 'applied');
+            assert.equal(startStatus.actualBar, 6);
+
+            // save_loop keeps the safe loop; stop may carry a tail.
+            const save = await callOk(client, 'hosted_take_control', { requestId: 'tc-save', action: 'save_loop' });
+            assert.equal(save.status, 'pending');
+            const stop = await callOk(client, 'hosted_take_control', { requestId: 'tc-stop', action: 'stop', tailSeconds: 2 });
+            assert.equal(stop.status, 'pending');
+            const later = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            assert.equal(deliveredFor(later, 'tc-save').length, 1);
+            assert.equal(deliveredFor(later, 'tc-save')[0].command.action, 'save_loop');
+            assert.equal(deliveredFor(later, 'tc-stop').length, 1);
+            assert.equal(deliveredFor(later, 'tc-stop')[0].command.action, 'stop');
+            assert.equal(deliveredFor(later, 'tc-stop')[0].command.tailSeconds, 2);
+        } finally {
+            await client.close();
+        }
+        // Read-only pairing cannot steer the take: control scope is required.
+        const ro = await harness.connectHttp('ds-w2-take-control-ro');
+        try {
+            const roOwner = await harness.startOwner({ scopes: ['read'], takeStatus: baseTakeStatus(), projectId: 'ds-w2-take-control-ro' });
+            const roPaired = await callOk(ro.client, 'hosted_pair_redeem', { code: roOwner.code });
+            assert.deepEqual(roPaired.scopes, ['read']);
+            assert.equal((await callErrCode(ro.client, 'hosted_take_control', { action: 'go_back' })).code, 'insufficient_scope');
+            assert.equal((await callErrCode(ro.client, 'hosted_take_control', { action: 'start' })).code, 'insufficient_scope');
+        } finally {
+            await ro.client.close();
         }
     } finally {
         await harness.close();

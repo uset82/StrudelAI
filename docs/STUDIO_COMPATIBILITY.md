@@ -97,7 +97,7 @@ Regla de esta sección: **verificado** = ejecutado en este checkout con el coman
 
 Evidencia abreviada:
 
-- **w2** = `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **21/21** (W2: 13 tests; incluye las 7 herramientas v1.4 por HTTP MCP, stdio y CLI, y el contrato CH2.08 contra los esquemas zod).
+- **w2** = `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **24/24** (W1: 8 tests; W2: 16 tests; incluye las 7 herramientas v1.4 por HTTP MCP, stdio y CLI, el contrato CH2.08 contra los esquemas zod, `hosted_take_control` por HTTP MCP y CLI, los reintentos idempotentes CH2.11 y la timeline real CH0.04).
 - **mcp** = `npx tsx --test --test-force-exit test_studio_hosted_mcp.ts` → **7/7** (catálogo de 32 herramientas, emparejamiento, revocación, MCP sobre File y PGlite).
 - **v12** = `npx tsx --test --test-force-exit test_studio_hosted_v12.ts` → **14/14**.
 - **node** = `node --test "tools/studio-hosted/tests/*.test.mjs"` → **104 tests: 99 pass, 5 skipped (live URL), 0 fail** (incluye `mcp-server` 16/16, `examples`, `ide-examples`, `v14-examples`, `contract`, `parity`).
@@ -124,7 +124,7 @@ Evidencia abreviada:
 | 18 | `hosted_take_wait` | `read` | **verificado** | mcp |
 | 19 | `hosted_slot_fill` | `perform` | **verificado** | mcp |
 | 20 | `hosted_perform` | `control` | **verificado** | mcp; w2 (entrega de `perform.v14`) |
-| 21 | `hosted_take_control` | `control` | **no probado** (comportamiento directo) | solo membresía en el catálogo de 32 (mcp/w2); su comportamiento no se re-ejecutó en esta pasada |
+| 21 | `hosted_take_control` | `control` | **verificado** | w2 (test 16): `go_back`/`start`/`stop`/`save_loop`, `insufficient_scope` sin `control`, recibo idempotente, replay tras `applied` (mismo `requestId`/`expiresAt`, sin reenvío), campos opcionales pasados tal cual, una sola entrega y `scheduled`+`applied` en el mismo sync; alias CLI `take-control go_back` en la paridad (test 13). UI de Performer en navegador real: no ejecutada. |
 | 22 | `hosted_sound_search` | ninguno | **verificado** | mcp |
 | 23 | `hosted_style_guide` | ninguno | **verificado** | mcp |
 | 24 | `hosted_rehearse` | `read` | **verificado** | mcp |
@@ -156,17 +156,17 @@ Todas las filas comparten el mismo transporte verificado (`mcp-server.mjs` en mo
 ### C. Comandos de evidencia (reproducibles)
 
 ```powershell
-npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 21/21
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 24/24
 npx tsx --test --test-force-exit test_studio_hosted_mcp.ts                        # 7/7 (32 herramientas)
 npx tsx --test --test-force-exit test_studio_hosted_v12.ts                        # 14/14
 node --test "tools/studio-hosted/tests/*.test.mjs"                                # 104: 99 pass, 5 skipped, 0 fail
-npx tsc --noEmit                                                                  # 0 errores
+npx tsc --noEmit                                                                  # solo falla en el WIP de otra lane (test_dj4_opencode_w1.ts, módulo ./placeholder ausente); ningún archivo DeepSeek aparece
 ```
 
 ### D. No probado / límites de esta matriz
 
 - Apps IDE reales de ZCode, WorkBuddy, DeepSeek, Cursor, Claude Code, Codex o VS Code: **no ejecutadas**. Untested no es soportado.
-- `hosted_take_control` (herramienta MCP): solo membresía en catálogo; comportamiento directo no re-ejecutado.
+- `hosted_take_control`: verificado por HTTP MCP (recibo, entrega, ack→`applied`, scope `control`) y por el alias CLI `take-control`; la **UI de Performer en navegador real** no se ejecutó en esta pasada.
 - Ejecución real de navegador de las tareas de championship (requiere servidor Studio vivo y dispositivo de audio): no ejecutada; la lógica está cubierta por pruebas unitarias/integración.
 - Motores reales Demucs/generativos y bucles de modelo de cada IDE: no ejecutados.
 - La latencia (`SegmentedLatencyBreakdown`) se calcula con `live-cli timeline` desde un take log; no va embebida en los recibos de herramienta.

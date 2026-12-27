@@ -129,14 +129,14 @@ Base verificada: `ee2f609` (DS-W2) + integración Gate 2 (`6e3fee9`, `ca151a9`).
 ### F.5 Evidencia reproducible
 
 ```powershell
-npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 21/21
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 24/24
 npx tsx --test --test-force-exit test_studio_hosted_mcp.ts                        # 7/7 (32 herramientas)
 npx tsx --test --test-force-exit test_studio_hosted_v12.ts                        # 14/14
 node --test "tools/studio-hosted/tests/*.test.mjs"                                # 104: 99 pass, 5 skipped, 0 fail
 npx tsc --noEmit                                                                  # 0 errores
 ```
 
-No probado en esta pasada: apps IDE reales, ejecución real de navegador de las tareas de championship, motores Demucs/generativos reales, `hosted_take_control` directo, y los flags de `championship-rank.mjs` por CLI (la función sí está probada).
+No probado en esta pasada: apps IDE reales, ejecución real de navegador de las tareas de championship, motores Demucs/generativos reales, la UI de Performer en navegador real para `hosted_take_control` (sí probado por HTTP MCP y CLI `take-control`), y los flags de `championship-rank.mjs` por CLI (la función sí está probada).
 
 ## Volver atrás
 

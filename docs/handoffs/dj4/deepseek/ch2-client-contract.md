@@ -58,3 +58,12 @@ Delivered first in `ee2f609`; this pass adds node-suite drift guards and example
 Modified: `test_dj4_deepseek_w2.ts`, `docs/STUDIO_COMPATIBILITY.md`, `docs/STUDIO_IDE_GUIDE.md`, `docs/STUDIO_SWITCHES.md`.
 Added: `tools/studio-hosted/tests/{contract,parity,v14-examples}.test.mjs`, `tools/studio-hosted/examples/{v14-tool-calls.json,v14-bundle-args.json,v14-deck-args.json,v14-cli.md,mcp-host-configs.md,claude-code-mcp.json,codex-mcp.toml}`, `docs/handoffs/dj4/deepseek/ch2-client-contract.md`.
 No server/shared source changes; no change to `test_studio_hosted_*.ts`.
+
+## 7. Addendum after review (CH2.10 / CH2.11 / CH0.04 groundwork)
+
+All three CH2 tasks were **accepted** by Antigravity at `0bcbaf5` (not integrated yet). Subsequent groundwork commits in the DeepSeek lane changed two statements above:
+
+- **`hosted_take_control` is no longer "catalog membership only".** `1da06d1` / the follow-up CH2.10 groundwork commit add test 16 in `test_dj4_deepseek_w2.ts`: `go_back` recovery, `start`/`stop`/`save_loop`, `control` scope enforcement (`insufficient_scope` with a read-only pairing), idempotent receipts (same `requestId` → same `expiresAt`, no second command; different command → `request_conflict`), one delivery, `scheduled`+`applied` in the same sync, and the CLI alias `take-control go_back` in the parity test. `docs/STUDIO_COMPATIBILITY.md` row 21 and the limits lists now say **verificado**; the real browser Performer UI was still not launched.
+- **W1+W2 is now 24/24** (W1 8, W2 16): adds test 14 (timeline real `PerformanceTimeline.toJSON()` format, `1da06d1`), test 15 (CH2.11 lost-reply / slow-model / interrupted-call retries, `abfeba1`) and test 16 (`hosted_take_control`, this commit).
+- Timeline note: `live-cli timeline` reads the real `PerformanceTimeline` shape; CH0.03 browser instrumentation still does not emit it into live take logs, so the CLI consumes real-format logs built by tests/tools until CH0.03 lands. No MCP timeline tool was added (catalogue remains 32).
+- Repo-wide `npx tsc --noEmit` currently fails only in another lane's WIP (`test_dj4_opencode_w1.ts`, missing `./placeholder`); no DeepSeek file appears in the output.
