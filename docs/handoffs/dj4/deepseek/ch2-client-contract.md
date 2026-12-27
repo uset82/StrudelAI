@@ -37,7 +37,7 @@ Delivered first in `ee2f609`; this pass adds node-suite drift guards and example
 
 | Command | Result |
 | --- | --- |
-| `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` | **24/24 pass** at final DS-CH2 state (21/21 at this delivery; W2 also asserts R2 key env override / weak-key refusal / missing-key failure) |
+| `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` | **25/25 pass** at current state (24/24 at DS-CH2 acceptance; 21/21 at this delivery; W2 also asserts R2 key env override / weak-key refusal / missing-key failure) |
 | `node --test "tools/studio-hosted/tests/*.test.mjs"` | **104 tests: 99 pass, 5 skipped (live URL), 0 fail** — adds `contract` (3), `parity` (2), `v14-examples` (3) to the previous 96 |
 | `npx tsx --test --test-force-exit test_studio_hosted_mcp.ts` | **7/7 pass** (32 tools; Antigravity’s `6e3fee9` update confirmed) |
 | `npx tsx --test --test-force-exit test_studio_hosted_v12.ts` | **14/14 pass** |
@@ -64,6 +64,6 @@ No server/shared source changes; no change to `test_studio_hosted_*.ts`.
 All three CH2 tasks were **accepted** by Antigravity at `0bcbaf5` (not integrated yet). Subsequent groundwork commits in the DeepSeek lane changed two statements above:
 
 - **`hosted_take_control` is no longer "catalog membership only".** `1da06d1` / the follow-up CH2.10 commits add test 16 in `test_dj4_deepseek_w2.ts`: `go_back` recovery, `start`/`stop`/`save_loop`, `control` scope enforcement (`insufficient_scope` with a read-only pairing), idempotent receipts (same `requestId` → same `expiresAt`, no second command; different command → `request_conflict`), one delivery, `scheduled`+`applied` in the same sync. The parity test (test 13) now runs cue replace/cancel and `take_control go_back` through HTTP MCP, stdio and CLI, and compares the computed HUD lead time. `docs/STUDIO_COMPATIBILITY.md` row 21 and the limits lists now say **verificado**; the real browser Performer UI was still not launched.
-- **W1+W2 is now 24/24** (W1 8, W2 16): adds test 14 (timeline real `PerformanceTimeline.toJSON()` format, `1da06d1`), test 15 (CH2.11 lost-reply / slow-model / interrupted-call retries, `abfeba1`) and test 16 (`hosted_take_control`, this commit).
+- **W1+W2 is 25/25 at current state** (W1 8, W2 17; 24/24 at DS-CH2 acceptance): adds test 14 (timeline real `PerformanceTimeline.toJSON()` format, `1da06d1`), test 15 (CH2.11 lost-reply / slow-model / interrupted-call retries, `abfeba1`) and test 16 (`hosted_take_control`, this commit). Post-acceptance: `4c6c173` extends test 14 (empty events), `c078037` adds test 17 for the `championship-rank.mjs` CLI.
 - Timeline note: `live-cli timeline` reads the real `PerformanceTimeline` shape; CH0.03 browser instrumentation still does not emit it into live take logs, so the CLI consumes real-format logs built by tests/tools until CH0.03 lands. No MCP timeline tool was added (catalogue remains 32).
 - Repo-wide `npx tsc --noEmit` is **0 errors** again at `14acfac` (the transient other-lane WIP that failed earlier was fixed). No DeepSeek file ever appeared in the tsc output.

@@ -17,10 +17,11 @@
 | `3fdd74d` | CH2.10 | Parity test 13 across HTTP MCP, stdio `mcp-server.mjs` and `live-cli.mjs`: HUD + computed lead time (875 ms, `nextSafeBar` 6, 0.4375 bars, 50 ms cutoff), deck transition, Strudel bundle, preview, cue replace, cue cancel, `take_control go_back`; per-surface coverage table in `STUDIO_COMPATIBILITY.md`. |
 | `b8fde3a` | docs | DS-CH2 handoff status; `tsc --noEmit` now 0 errors. **Delivery sha; docs only after `14acfac`.** |
 | `a9b0b9d` | docs | Acceptance recorded in handoffs; 32-tool timeline decision recorded. |
+| `c078037` | post-acceptance tooling | `championship-rank.mjs` CLI test (W2 test 17): `--evidence/--out/--md`, `--automated-only`, non-comparable exit 2, missing `--evidence` exit 64; CLI result equals the library and `--md` equals stdout. |
 
 Earlier accepted commits that DS-CH2 builds on: `1fe73a0` + `0bcbaf5` (CH2.08/09/14 — includes the copyable examples and the 7-IDE matrix used by CH2.13) and `ee2f609` (DS-W2: 32-tool MCP v1.4 + championship). `DS-W1` `5b4c515` untouched.
 
-**Files touched by DS-CH2:** `tools/studio-hosted/live-cli.mjs`, `test_dj4_deepseek_w2.ts`, `docs/STUDIO_CLIENT_CONTRACT.md`, `docs/STUDIO_MCP_V1_4_SPEC.md`, `docs/STUDIO_COMPATIBILITY.md`, `docs/STUDIO_IDE_GUIDE.md`, `docs/STUDIO_SWITCHES.md`, and `docs/handoffs/dj4/deepseek/{ch0-timeline-format,ch2-10-take-control,ch2-11-retries,ch2-client-contract,ds-ch2}.md`.
+**Files touched by DS-CH2:** `tools/studio-hosted/live-cli.mjs`, `test_dj4_deepseek_w2.ts`, `docs/STUDIO_CLIENT_CONTRACT.md`, `docs/STUDIO_MCP_V1_4_SPEC.md`, `docs/STUDIO_COMPATIBILITY.md`, `docs/STUDIO_IDE_GUIDE.md`, `docs/STUDIO_SWITCHES.md`, `docs/LIVE_DJ_BENCH.md` (post-acceptance ranker-CLI note), and `docs/handoffs/dj4/deepseek/{ch0-timeline-format,ch2-10-take-control,ch2-11-retries,ch2-client-contract,ds-ch2}.md`.
 **Not touched:** `src/**`, `test_studio_hosted_*.ts`, `package.json`, any other lane's files. Catalogue remains **32 tools**.
 
 ## What each task delivers (accepted scope)
@@ -30,10 +31,10 @@ Earlier accepted commits that DS-CH2 builds on: `1fe73a0` + `0bcbaf5` (CH2.08/09
 - **CH2.11 — retries:** W2 test 15 on the real hosted route (lost reply, slow caller, interrupted call after ack, conflict, deck perform, cue replace replay).
 - **CH2.13 — examples + matrix:** `tools/studio-hosted/examples/` (v1.4 tool calls/args/CLI, host configs for Claude Code, Codex, Cursor, VS Code, generic), `examples.test.mjs` / `ide-examples.test.mjs` / `v14-examples.test.mjs` = 14/14; matrix in `docs/STUDIO_COMPATIBILITY.md` (32 commands + 7 IDE rows, real app = no probado) and `docs/STUDIO_IDE_GUIDE.md`.
 
-## Verification (run at `14acfac`; `4c6c173` adds one test and was re-run for W1+W2)
+## Verification (run at `14acfac`; post-acceptance `4c6c173` and `c078037` add tests — current W2 17 tests, W1+W2 25/25)
 
 ```powershell
-npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts          # 24/24 (W1 8, W2 16)
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts          # 25/25 current (W1 8, W2 17; 16/24 at DS-CH2 acceptance)
 node --test "tools/studio-hosted/tests/*.test.mjs"                                        # 104: 99 pass, 5 live-skipped, 0 fail
 npx tsx --test --test-force-exit test_studio_hosted_mcp.ts test_studio_hosted_v12.ts      # 21/21 (catalogue 32)
 node --test tools/studio-hosted/tests/examples.test.mjs tools/studio-hosted/tests/ide-examples.test.mjs tools/studio-hosted/tests/v14-examples.test.mjs  # 14/14
@@ -41,7 +42,7 @@ npx tsc --noEmit                                                                
 npx eslint tools/studio-hosted/live-cli.mjs test_dj4_deepseek_w2.ts                       # clean
 ```
 
-Also green at branch HEAD `2ec82b7` before `4c6c173` (W1+W2 24/24; node suite 104/99/5).
+Also green at branch HEAD `2ec82b7` before `4c6c173` (W1+W2 24/24; node suite 104/99/5). Post-acceptance: `4c6c173` (explicit empty-events timeline test) and `c078037` (ranker CLI test) → W1+W2 **25/25**; node suite still 104 (99 pass, 5 live-skipped, 0 fail); `npx tsc --noEmit` 0 errors at `5b28112` (Gate-2 integration). DS-CH2 was accepted at `b8fde3a` (W2 16 / 24/24); these later commits are small test/doc additions in the same lane files.
 
 ## Residual limits (not failures of the accepted scope; recorded in the delivery)
 

@@ -48,7 +48,7 @@ The plan line: *"CLI + MCP stdio expose the state view (CH2.01), lead time (CH2.
 ## Verification (executed)
 
 ```powershell
-npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts          # 24/24 (W1 8, W2 16)
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts          # 25/25 (W1 8, W2 17; 16/24 at DS-CH2 acceptance)
 node --test tools/studio-hosted/tests/*.test.mjs                                          # 104: 99 pass, 5 skipped, 0 fail
 npx eslint test_dj4_deepseek_w2.ts                                                        # clean
 npx tsc --noEmit                                                                          # 0 errores (verificado @ 14acfac)

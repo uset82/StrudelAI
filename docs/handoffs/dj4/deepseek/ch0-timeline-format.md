@@ -58,7 +58,7 @@
   `unmeasuredMs = null`, `audibleVerifyMs = 100`, text shows
   `unmeasured hops: cmd_received, cmd_applied (missing, not 0)`; never `0 ms`.
 
-Run: `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **24/24** (W2 test 14 covers the timeline format; W2 test 13 the generic fixtures).
+Run: `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **25/25** at current state (W1 8 + W2 17; 24/24 at DS-CH2 acceptance; W2 test 14 covers the timeline format, W2 test 13 the generic fixtures).
 Docs updated: `docs/STUDIO_MCP_V1_4_SPEC.md` §6, `docs/STUDIO_CLIENT_CONTRACT.md` §7,
 `docs/STUDIO_SWITCHES.md` F.2.
 

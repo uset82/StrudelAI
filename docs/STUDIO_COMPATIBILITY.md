@@ -97,7 +97,7 @@ Regla de esta sección: **verificado** = ejecutado en este checkout con el coman
 
 Evidencia abreviada:
 
-- **w2** = `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **24/24** (W1: 8 tests; W2: 16 tests; incluye las 7 herramientas v1.4 por HTTP MCP, stdio y CLI, el contrato CH2.08 contra los esquemas zod, `hosted_take_control` por HTTP MCP y CLI, los reintentos idempotentes CH2.11 y la timeline real CH0.04).
+- **w2** = `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **25/25** (W1: 8 tests; W2: 17 tests — 24/24 al aceptarse DS-CH2, más el test 17 del CLI de `championship-rank.mjs`; incluye las 7 herramientas v1.4 por HTTP MCP, stdio y CLI, el contrato CH2.08 contra los esquemas zod, `hosted_take_control` por HTTP MCP y CLI, los reintentos idempotentes CH2.11 y la timeline real CH0.04).
 - **mcp** = `npx tsx --test --test-force-exit test_studio_hosted_mcp.ts` → **7/7** (catálogo de 32 herramientas, emparejamiento, revocación, MCP sobre File y PGlite).
 - **v12** = `npx tsx --test --test-force-exit test_studio_hosted_v12.ts` → **14/14**.
 - **node** = `node --test "tools/studio-hosted/tests/*.test.mjs"` → **104 tests: 99 pass, 5 skipped (live URL), 0 fail** (incluye `mcp-server` 16/16, `examples`, `ide-examples`, `v14-examples`, `contract`, `parity`).
@@ -158,7 +158,7 @@ Todas las filas comparten el mismo transporte verificado (`mcp-server.mjs` en mo
 ### C. Comandos de evidencia (reproducibles)
 
 ```powershell
-npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 24/24
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 25/25 (W1 8 + W2 17; 24/24 al aceptarse DS-CH2)
 npx tsx --test --test-force-exit test_studio_hosted_mcp.ts                        # 7/7 (32 herramientas)
 npx tsx --test --test-force-exit test_studio_hosted_v12.ts                        # 14/14
 node --test "tools/studio-hosted/tests/*.test.mjs"                                # 104: 99 pass, 5 skipped, 0 fail
