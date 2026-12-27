@@ -127,3 +127,44 @@ WAVE 2 (`ZC-W2` · DJ4.63–DJ4.66 — Start after Antigravity accepts Gate 1):
 - Refactor `src/components/DJMixerView.tsx` to bind to `HybridDjEnginePort`, removing the `!active` view-switch transition cancellation (L1040, L2294, L2868+) inside the Studio shell while preserving standalone unmount cleanup & `Stop DJ decks`; mount `DjStemStrip`, `DjCrateBrowserPanel`, `DjKeyLockBadge`, `DjHybridMasterHud`, 6 transition styles (4..32 bars), and Strudel deck scenes while preserving all existing DOM test hooks.
 - Run 5-viewport Chromium visual & a11y QA (`tools/test-dj4-zcode-visual.mjs` against `http://127.0.0.1:3184` at `1672×941`, `1920×1080`, `1440×900`, `1280×720`, `390×844` — 0 cold blue, >=44px touch targets, 0 h-scroll, 0 cold AudioContexts/Workers, reduced-motion), pass `test_dj4_zcode_w2.ts`, write `docs/handoffs/dj4/zcode/wave2.md`, and deliver `ZC-W2`.
 ```
+
+---
+
+## 4. Tailored Prompt — OpenCode (`opencode` · DeepSeek Model)
+
+```text
+ANTIGRAVITY IS THE DELEGATOR AND SUPERVISOR ON THIS PROJECT: Antigravity leads architecture, owns shared integration files (`SonicInterface.tsx`, `package.json`, `taskplan.md`, `src/lib/dj/dj4Contracts.ts`), verifies every test independently, and integrates phase gates. You are `opencode` (running DeepSeek) — Owner of the Multi-Model Clean-Room Championship Entrant Driver, the Blind-Listening Judge Room, and the 3-Round World Championship Leaderboard (`/championship`).
+
+FIRST STEPS (THEDELEGATOR v0.4.0 & MANDATORY DESIGN SKILLS):
+1. Run inside `D:\Proyectos\StrudelAI-main\StrudelAI-main`:
+   node C:\Users\carlos\Proyectos\thedelegator\bin\delegator.mjs next --agent=opencode --root=D:\Proyectos\StrudelAI-main\StrudelAI-main
+   (Project-local `opencode.json` also exposes `thedelegator` and `strudel-studio` MCP tools directly inside OpenCode!)
+2. Read ALL mandatory design & contract docs before writing code:
+   - `agents.manifest.json`, `src/lib/dj/dj4Contracts.ts`, `src/lib/studio/growThemeTokens.ts`, `docs/STUDIO_MCP_V1_4_SPEC.md`, `docs/LIVE_DJ_BENCH.md`
+   - Read-only reference (DO NOT EDIT — owned by `deepseek`): `tools/live-dj-bench/reference-agent.mjs`, `tools/live-dj-bench/blind-pack.mjs`, `tools/live-dj-bench/championship-rank.mjs`
+   - `.agents/skills/strudel-visual-style/SKILL.md` & `.agents/skills/strudel-optical-button/SKILL.md` (forest-olive anodized, CNC brass `#f6b765`, chlorophyll `#7ee058`; ZERO cold blue)
+3. Acknowledge your Wave assignment (`OC-W1`) before editing:
+   node C:\Users\carlos\Proyectos\thedelegator\bin\delegator.mjs receipts ack --agent=opencode --task=OC-W1 --state=started --root=D:\Proyectos\StrudelAI-main\StrudelAI-main
+   Append a start line to `claims/opencode.md`.
+4. SHARED-FOLDER & LANE RULES:
+   - Work in `D:\Proyectos\StrudelAI-main\StrudelAI-main` on branch `agy/live-dj-championship-v4`. NEVER create worktrees/clones, switch branches, or run `git reset`, `git clean`, `git stash`, `git add -A`, `git commit -a`, `next dev`, or `next build`.
+   - Edit ONLY your exclusive lane files in `agents.manifest.json`:
+     `src/lib/championship/**`, `src/components/championship/**`, `src/app/championship/**`, `tools/championship-entrant/**`, `docs/CHAMPIONSHIP_ARENA_AND_ENTRANT.md`, `test_dj4_opencode_*.ts`, `tools/test-dj4-opencode-*.mjs`, `docs/handoffs/dj4/opencode/**`.
+   - Stage ONLY your own files (`git add <paths>`). Never touch `NEWCHANGES/NEWCHANGES.md`, `.zcode/`, or any other agent's lane. Never log or commit API keys or secrets.
+
+TASK `OC-W1` (`DJ4.66b` — Clean-Room Multi-Model Entrant + `/championship` Judge & Leaderboard Arena):
+1. Universal Clean-Room `MCP v1.4` Entrant (`src/lib/championship/entrantStrategy.ts` + `tools/championship-entrant/llm-entrant.mjs`):
+   - Speaks EXCLUSIVELY to `/api/studio/v1/mcp` over JSON-RPC (`hosted_studio_hud`, `hosted_crate_browse`, `hosted_cue_preview`, `hosted_deck_perform`, `hosted_bundle_schedule`, `hosted_cue_replace`, `hosted_cue_cancel`, `hosted_perform`, `hosted_take_wait`). Zero DOM access and zero access to `tools/live-dj-bench/server-held/**`.
+   - Supports OpenRouter / OpenAI-compatible LLM calls via env (`OPENROUTER_API_KEY` or `OPENAI_API_KEY`, `--model deepseek/deepseek-chat`, `--ide opencode`, strict timeout + token/cost telemetry) AND deterministic offline strategies (`--strategy adaptive-hybrid | vocal-flip | fault-recovery`) when no API key is set so CI/tests never need network keys.
+   - Implements Round 1 (`perfect_set`: crate key/BPM harmonic planning, zero-leak cue preview, phrase-aligned `hosted_bundle_schedule` transitions, `<60 Hz` sub-bass clash avoidance), Round 2 (`live_challenge`: strictly post-reveal reaction to `crowdRequest` — zero pre-reveal cheating — executing stem-level Vocal Retention Flip or Dual-Request blend via `hosted_cue_replace`/`hosted_bundle_schedule`), and Round 3 (`recovery_challenge`: autonomous detection & recovery from rejected/early moves or mid-transition faults without operator rescue).
+2. Blind-Listening Judge Booth & 3-Round World Championship Leaderboard (`src/lib/championship/ballotBuilder.ts`, `src/components/championship/{BlindJudgeBooth.tsx,ChampionshipLeaderboard.tsx,ChampionshipArena.module.css}`, `src/app/championship/page.tsx`):
+   - `BlindJudgeBooth`: Loads a `pack-manifest.json` + local `-14.0 LUFS` `.wav` files (or built-in anonymized audition state); REFUSES any manifest containing spoiler keys (`model`, `ide`, `entrantKey`, `blindMap`); creates Web Audio playback ONLY after an explicit user click (`0` cold `AudioContext`s, `0` cold `Worker`s on page load!); renders 0..20 controls for the 5 frozen dimensions (`groove`, `musicalDevelopment`, `originality`, `transitions`, `challengeResponse`, ties allowed) and exports valid `ChampionshipBlindBallot` JSON matching `dj4Contracts.ts` & `championship-rank.mjs`.
+   - `ChampionshipLeaderboard`: Loads `championship-rank.mjs` JSON output (plus built-in showcase fixture) and renders **Overall World Champion**, **People's Champion**, and **Technical Champion** cards, per-round adaptive weights (`R1 70/30 · R2 50/50 · R3 40/60`, unrounded `84/80/78 -> 80.67`), `HELD_INCOMPLETE_EVIDENCE` & `non_comparable` banners, and `(Model × IDE)` latency/token comparison.
+   - Hardware aesthetic: consume `GROW` / `growThemeVars()` (`src/lib/studio/growThemeTokens.ts`). ZERO forbidden cold-blue hexes (`#0e1218 #151922 #11161d #191f28 #1a2029 #262d37 #20262d #2b333c #303640 #0f1319 #181d25 #0d1117 #0b0f14 #afb6c0 #9aa4b0`) and ZERO cold Tailwind classes (`slate/gray/zinc/blue/cyan/sky/indigo/violet/purple/fuchsia/teal`). Never use `Math.random()` for UI meters or IDs.
+3. Docs & Verification (`docs/CHAMPIONSHIP_ARENA_AND_ENTRANT.md`, `test_dj4_opencode_w1.ts`, `tools/test-dj4-opencode-visual.mjs`, `docs/handoffs/dj4/opencode/wave1.md`):
+   - `test_dj4_opencode_w1.ts`: >= 12 tests covering mock `MCP v1.4` R1/R2/R3 clean-room entrant runs (proving R2 never acts before reveal and reacts after reveal), spoiler-manifest rejection, `ChampionshipBlindBallot` export compatibility with `computeAdaptiveRoundScore` (`84/80/78 -> 80.67`), `HELD_INCOMPLETE_EVIDENCE` handling, and cold-blue/cold-Tailwind/`Math.random` scans across all owned files.
+   - `tools/test-dj4-opencode-visual.mjs`: Plain ESM JavaScript (no TypeScript syntax in `.mjs`!) testing `http://127.0.0.1:3184/championship` across all 5 viewports (`1672×941`, `1920×1080`, `1440×900`, `1280×720`, `390×844`) — asserting `0` cold `AudioContext`/`Worker`/`getUserMedia`, `0` console errors, `0` horizontal overflow, and both Judge Booth + Leaderboard landmarks mounted.
+   - Run `npx tsc --noEmit`, `npx eslint src/lib/championship src/components/championship src/app/championship tools/championship-entrant test_dj4_opencode_w1.ts tools/test-dj4-opencode-visual.mjs` (0 errors, 0 warnings), `npx tsx --test test_dj4_opencode_w1.ts`, and `node tools/test-dj4-opencode-visual.mjs http://127.0.0.1:3184`.
+   - Commit ONLY your lane files on `agy/live-dj-championship-v4`, run `delegator check --agent=opencode`, write `docs/handoffs/dj4/opencode/wave1.md`, and deliver:
+     node C:\Users\carlos\Proyectos\thedelegator\bin\delegator.mjs deliver --agent=opencode --task=OC-W1 --sha=HEAD --test-cmd="npx tsx --test test_dj4_opencode_w1.ts && node tools/test-dj4-opencode-visual.mjs http://127.0.0.1:3184" --test-result=passed --untested="Live OpenRouter API credits (offline mock MCP & deterministic strategies verified)" --root=D:\Proyectos\StrudelAI-main\StrudelAI-main
+```

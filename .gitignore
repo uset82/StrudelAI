@@ -89,3 +89,5 @@ NEWCHANGES/**/StrudelAI_Hunyuan_Under150MB.glb
 /.codebuddy/
 /.agents/hooks.json
 /.agents/mcp_config.json
+/opencode.json
+/.opencode/
