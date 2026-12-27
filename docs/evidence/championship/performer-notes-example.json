@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": "championship-performer-notes-1.0",
+  "takeId": "championship-r1-perfect-set-example",
+  "round": "perfect_set",
+  "taskId": "championship-r1-perfect-set",
+  "buildRevision": "79c14dec9edd1bfe4ec4ad016541b72b5e99cf2a",
+  "notesCompleteness": "complete",
+  "completedBy": "performer",
+  "completedAt": "2026-12-27T19:00:00.000Z",
+  "clock": "performanceTimeline",
+  "intentNotes": [
+    {
+      "id": "intent_1",
+      "intendedBar": 33,
+      "beat": 1,
+      "action": "bass swap into drop",
+      "status": "executed",
+      "relatedRequestId": "req_33",
+      "controlStateAtDecision": "control_ok",
+      "audibleOutcome": "heard_on_bar",
+      "observedAtMs": 60000
+    },
+    {
+      "id": "intent_2",
+      "intendedBar": 49,
+      "beat": 1,
+      "action": "vocal-retain filter lift",
+      "status": "postponed",
+      "reason": "keep the vocal phrase",
+      "relatedRequestId": "req_49",
+      "controlStateAtDecision": "control_ok",
+      "audibleOutcome": "not_attempted",
+      "observedAtMs": null
+    },
+    {
+      "id": "intent_3",
+      "intendedBar": 57,
+      "beat": 1,
+      "action": "outro echo throw",
+      "status": "abandoned",
+      "reason": "harmonic clash with final chime",
+      "relatedRequestId": null,
+      "controlStateAtDecision": "control_ok",
+      "audibleOutcome": "not_attempted",
+      "observedAtMs": null
+    },
+    {
+      "id": "intent_4",
+      "intendedBar": 21,
+      "beat": 1,
+      "action": "two-beat drum cut",
+      "status": "executed",
+      "relatedRequestId": "req_21",
+      "controlStateAtDecision": "control_ok",
+      "audibleOutcome": "expired",
+      "observedAtMs": null
+    }
+  ],
+  "controlFailures": [
+    {
+      "requestId": "req_21",
+      "intendedBar": 21,
+      "failureCode": "409 invalid_ack",
+      "observedAtMs": 37500,
+      "restoredAtMs": 41250,
+      "source": "performanceTimeline"
+    }
+  ],
+  "blindObservations": [
+    {
+      "blindEntryId": "entry_example",
+      "judgeId": "judge-1",
+      "round": "perfect_set",
+      "corroboratedCues": ["intent_1"]
+    }
+  ],
+  "attributions": []
+}
