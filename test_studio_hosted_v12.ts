@@ -863,7 +863,7 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
         assert.equal(forbiddenCmd.payload.ok, false);
         assert.equal(forbiddenCmd.payload.error.code, 'insufficient_scope');
 
-        // commandUpdate on a session without perform scope -> 409 invalid_ack.
+        // commandUpdate on a session without perform scope -> 200 with per-item accepted: false (DJ4.07 lease protection).
         const forbiddenUpdate = await callJson<HostedSyncResult>(
             server.handler,
             `/owner/${draftOnly.sessionId}/sync`,
@@ -875,9 +875,10 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
                 },
             },
         );
-        assert.equal(forbiddenUpdate.status, 409);
-        assert.equal(forbiddenUpdate.payload.ok, false);
-        assert.equal(forbiddenUpdate.payload.error.code, 'invalid_ack');
+        assert.equal(forbiddenUpdate.status, 200);
+        assert.equal(forbiddenUpdate.payload.ok, true);
+        assert.equal(forbiddenUpdate.payload.result.commandUpdateResults?.[0]?.accepted, false);
+        assert.equal(forbiddenUpdate.payload.result.commandUpdateResults?.[0]?.errorCode, 'invalid_ack');
 
         const performOnly = await pairSession(server.handler, ['read', 'perform'], FULL_V12_SNAPSHOT);
         const forbiddenLane = await callJson<HostedDraftReceipt>(
@@ -952,7 +953,7 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
         assert.ok(schedPlay.payload.ok);
         assert.deepEqual(schedPlay.payload.result.commandAckResult, { requestId: 'dj-play-1', accepted: true });
 
-        // commandUpdate on dj.play (does not expect update) -> 409 invalid_ack.
+        // commandUpdate on dj.play (does not expect update) -> 200 with per-item accepted: false (DJ4.07).
         const invalidPlayUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
             headers: ownerHeaders,
             body: {
@@ -960,9 +961,10 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
                 commandUpdate: { requestId: 'dj-play-1', status: 'completed' },
             },
         });
-        assert.equal(invalidPlayUpdate.status, 409);
-        assert.equal(invalidPlayUpdate.payload.ok, false);
-        assert.equal(invalidPlayUpdate.payload.error.code, 'invalid_ack');
+        assert.equal(invalidPlayUpdate.status, 200);
+        assert.equal(invalidPlayUpdate.payload.ok, true);
+        assert.equal(invalidPlayUpdate.payload.result.commandUpdateResults?.[0]?.accepted, false);
+        assert.equal(invalidPlayUpdate.payload.result.commandUpdateResults?.[0]?.errorCode, 'invalid_ack');
 
         // 2. DJ stop command: verify delivery and rejection of commandUpdate.
         const stopRes = await callJson<HostedCommandReceipt>(
@@ -995,7 +997,10 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
                 commandUpdate: { requestId: 'dj-stop-1', status: 'completed' },
             },
         });
-        assert.equal(invalidStopUpdate.status, 409);
+        assert.equal(invalidStopUpdate.status, 200);
+        assert.equal(invalidStopUpdate.payload.ok, true);
+        assert.equal(invalidStopUpdate.payload.result.commandUpdateResults?.[0]?.accepted, false);
+        assert.equal(invalidStopUpdate.payload.result.commandUpdateResults?.[0]?.errorCode, 'invalid_ack');
 
         // 3. DJ perform_transition -> completed + idempotent retry + reject conflicting terminal change.
         const fade1 = await callJson<HostedCommandReceipt>(
@@ -1011,7 +1016,7 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
         );
         assert.equal(fade1.status, 200);
 
-        // commandUpdate BEFORE delivery -> 409 invalid_ack.
+        // commandUpdate BEFORE delivery -> 200 with per-item accepted: false (DJ4.07).
         const preDeliveryUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
             headers: ownerHeaders,
             body: {
@@ -1019,9 +1024,10 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
                 commandUpdate: { requestId: 'dj-fade-1', status: 'completed' },
             },
         });
-        assert.equal(preDeliveryUpdate.status, 409);
-        assert.equal(preDeliveryUpdate.payload.ok, false);
-        assert.equal(preDeliveryUpdate.payload.error.code, 'invalid_ack');
+        assert.equal(preDeliveryUpdate.status, 200);
+        assert.equal(preDeliveryUpdate.payload.ok, true);
+        assert.equal(preDeliveryUpdate.payload.result.commandUpdateResults?.[0]?.accepted, false);
+        assert.equal(preDeliveryUpdate.payload.result.commandUpdateResults?.[0]?.errorCode, 'invalid_ack');
 
         // Deliver perform_transition.
         now += 500;
@@ -1037,7 +1043,7 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
             planRequestId: 'dj-set-1',
         });
 
-        // commandUpdate while delivered but still pending (not yet scheduled) -> 409 invalid_ack.
+        // commandUpdate while delivered but still pending (not yet scheduled) -> 200 with per-item accepted: false.
         const preScheduleUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
             headers: ownerHeaders,
             body: {
@@ -1045,7 +1051,10 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
                 commandUpdate: { requestId: 'dj-fade-1', status: 'completed' },
             },
         });
-        assert.equal(preScheduleUpdate.status, 409);
+        assert.equal(preScheduleUpdate.status, 200);
+        assert.equal(preScheduleUpdate.payload.ok, true);
+        assert.equal(preScheduleUpdate.payload.result.commandUpdateResults?.[0]?.accepted, false);
+        assert.equal(preScheduleUpdate.payload.result.commandUpdateResults?.[0]?.errorCode, 'invalid_ack');
 
         // Schedule perform_transition.
         now += 500;
@@ -1099,9 +1108,10 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
                 commandUpdate: { requestId: 'dj-fade-1', status: 'cancelled', reason: 'stopped' },
             },
         });
-        assert.equal(flipToCancelled.status, 409);
-        assert.equal(flipToCancelled.payload.ok, false);
-        assert.equal(flipToCancelled.payload.error.code, 'invalid_ack');
+        assert.equal(flipToCancelled.status, 200);
+        assert.equal(flipToCancelled.payload.ok, true);
+        assert.equal(flipToCancelled.payload.result.commandUpdateResults?.[0]?.accepted, false);
+        assert.equal(flipToCancelled.payload.result.commandUpdateResults?.[0]?.errorCode, 'invalid_ack');
 
         // 4. All three cancel reasons (`manual_override`, `stopped`, `revoked`) on scheduled perform_transition.
         for (const cancelReason of HOSTED_COMMAND_CANCEL_REASONS) {
@@ -1194,9 +1204,10 @@ test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpd
                     commandUpdate: { requestId: reqId, status: 'completed' },
                 },
             });
-            assert.equal(badUpdate.status, 409);
-            assert.equal(badUpdate.payload.ok, false);
-            assert.equal(badUpdate.payload.error.code, 'invalid_ack');
+            assert.equal(badUpdate.status, 200);
+            assert.equal(badUpdate.payload.ok, true);
+            assert.equal(badUpdate.payload.result.commandUpdateResults?.[0]?.accepted, false);
+            assert.equal(badUpdate.payload.result.commandUpdateResults?.[0]?.errorCode, 'invalid_ack');
         }
 
         assert.ok(
@@ -1284,7 +1295,10 @@ test('v1.2 expiry and revocation drop queued lane plans and DJ commands cleanly 
                 commandUpdate: { requestId: 'dj-exp-1', status: 'completed' },
             },
         });
-        assert.equal(lateUpdate.status, 409);
+        assert.equal(lateUpdate.status, 200);
+        assert.equal(lateUpdate.payload.ok, true);
+        assert.equal(lateUpdate.payload.result.commandUpdateResults?.[0]?.accepted, false);
+        assert.equal(lateUpdate.payload.result.commandUpdateResults?.[0]?.errorCode, 'invalid_ack');
 
         // Enqueue fresh lane plan + fresh DJ command, then revoke session.
         const freshPlan = await callJson<HostedDraftReceipt>(

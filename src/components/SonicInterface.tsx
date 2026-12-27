@@ -70,8 +70,9 @@ import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
 import type { createDjBrowserSession, DjReview } from '@/lib/studio/browser-dj-session';
 import { StudioEars } from '@/lib/audio/ears';
+import { captureModeFor, speakerHealthReport } from '@/lib/audio/speakerHealth';
 import { ownSounds } from '@/lib/audio/ownSounds';
-import { getMeterChannels, getStudioMasterAnalyser, getStudioOrbitOutput, peekStudioMasterOutput, readStudioStemLevel, readStudioMixerLevels, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
+import { ensureStudioMasterLimiter, getMeterChannels, getStudioMasterAnalyser, getStudioOrbitOutput, peekStudioMasterOutput, readStudioStemLevel, readStudioMixerLevels, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { readArrangementLaneLevel, syncLiveArrangementMix } from '@/lib/audio/arrangementAudioBus';
 import { ARRANGE_QUICK_SUGGESTIONS } from '@/lib/studio/arrangeChatPlan';
 import { ArrangementConsoleMixer } from './arrange/ArrangementConsoleMixer';
@@ -565,8 +566,11 @@ export default function SonicInterface() {
     // The AI's ears. They listen only while a paired AI reads the take status.
     const [ears] = useState(() => new StudioEars(() => {
         const orbits = editorLayer.current ? CODE_ORBITS : STUDIO_ORBITS, { volume, muted } = codeMixer.snapshot().master;
+        const mix = peekStudioMasterOutput();
         return {
-            mix: peekStudioMasterOutput(), master: !editorLayer.current ? 1 : muted ? 0 : volume,
+            mix,
+            postLimiter: mix && mix.context.state === 'running' ? ensureStudioMasterLimiter(mix) : null,
+            master: !editorLayer.current ? 1 : muted ? 0 : volume,
             stems: Object.fromEntries(CODE_STEMS.map(stem => [stem, getStudioOrbitOutput(orbits[stem])])),
         };
     }));
@@ -576,16 +580,12 @@ export default function SonicInterface() {
     const unchecked = useRef(new Set<string>());
     const scheduledMixes = useRef(new Map<string, { operations: LiveMixOperation[]; moved: [CodeChannel, MixControl][]; confirmations: (() => boolean)[] }>());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
-    const liveTakeKey = useSyncExternalStore(
+    // DJ4.39: subscribe root SonicInterface only to take state transitions, never every bar tick.
+    const liveTakeState = useSyncExternalStore(
         liveTake.subscribe,
-        () => {
-            const snap = liveTake.snapshot();
-            return `${snap.state}:${snap.bar}`;
-        },
-        () => 'idle:0',
+        () => liveTake.snapshot().state,
+        () => 'idle',
     );
-    const [liveTakeState, liveTakeBarStr] = liveTakeKey.split(':');
-    const liveTakeBar = Number(liveTakeBarStr) || 0;
     const liveTakeActive = liveTakeState === 'running' || liveTakeState === 'tail';
     const drumSampleStatus = useSyncExternalStore(subscribeDrumSampleStatus, getDrumSampleStatus, getDrumSampleStatus);
     const idePair = useIdePairRequests(!presentation);
@@ -644,6 +644,11 @@ export default function SonicInterface() {
     const [codeDraftError, setCodeDraftError] = useState('');
     const [pendingSetlistDraft, setPendingSetlistDraft] = useState<HostedPendingSetlistDraft | null>(null);
     const [setlistDraftError, setSetlistDraftError] = useState('');
+    const liveTakeBar = useSyncExternalStore(
+        liveTake.subscribe,
+        () => (pendingCodeDraft || pendingSetlistDraft ? liveTake.snapshot().bar : 0),
+        () => 0,
+    );
     const [agentRttMs, setAgentRttMs] = useState(0);
     const pairingAckQueueRef = useRef<StudioDirectAck[]>([]);
     const commandUpdateQueueRef = useRef<HostedCommandUpdate[]>([]);
@@ -2283,6 +2288,18 @@ export default function SonicInterface() {
         }
         const heard = ears.read(), dropoutsNow = readStudioDropouts();
         dropoutsBefore.current ??= dropoutsNow;
+        const dropoutStats = dropoutsBetween(dropoutsBefore.current, dropoutsNow);
+        const underrunCount = dropoutStats.dropouts ?? 0;
+        const underrunTotalMs = dropoutStats.dropoutMs ?? 0;
+        const speakerHealth = speakerHealthReport({
+            underrunCount,
+            underrunTotalMs,
+            captureMode: captureModeFor({ recording: snap.recording, video: recordShowcaseVideo }),
+            latencyHintSec: 0.03,
+            status: underrunTotalMs >= 2000 ? 'stalled' : underrunCount > 0 ? 'degraded' : 'healthy',
+        });
+        ears.setSpeakerHealth(speakerHealth);
+        const earsV3 = ears.readV3();
         const mixSnap = codeMixer.snapshot();
         const tone = mixTone(channel => channel === 'master' ? { ...mixSnap.master, reverb: mixSnap.reverb.volume } : mixSnap[channel]);
         const nextPhraseBar = Math.ceil(Math.max(1, snap.bar) / 8) * 8 + 1;
@@ -2322,7 +2339,9 @@ export default function SonicInterface() {
             },
             safeLoop: safeLoop ? { from: safeLoop.place } : null,
             ownSounds: ownSounds.snapshot().map(({ name, bars, seconds }) => ({ name, bars, seconds: Math.round(seconds * 100) / 100 })),
-            hearing: heard ? { ...heard, key: heardKey, dropouts: dropoutsBetween(dropoutsBefore.current, dropoutsNow).dropouts } : null,
+            hearing: heard ? { ...heard, key: heardKey, dropouts: dropoutStats.dropouts } : null,
+            ...(earsV3 ? { earsV3 } : {}),
+            speakerHealth,
             rehearsals: rehearsed.map(({ requestId, bar, set, report: { problems, notes, key, mix, stems } }) => ({
                 requestId,
                 ...(bar ? { bar } : {}),
@@ -2384,7 +2403,7 @@ export default function SonicInterface() {
             })),
             levels,
         };
-    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop, rehearsed, ears, heardKey]);
+    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop, rehearsed, ears, heardKey, recordShowcaseVideo]);
 
     // F-009: Pairing and remote transport never stop an already-running Code editor mix unexpectedly.
     const performPairedCodeTransport = useCallback((action: StudioTransportAction, stillAuthorized: () => boolean) => {

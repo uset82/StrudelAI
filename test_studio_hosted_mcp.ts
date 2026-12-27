@@ -141,6 +141,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_style_guide',
                     'hosted_rehearse',
                     'hosted_help',
+                    'hosted_studio_hud',
                 ],
             );
 
@@ -447,10 +448,10 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 25);
+                assert.equal((await unpaired.client.listTools()).tools.length, 26);
                 // F-023: Unpaired MCP session outlives a 5-min pair request and expires at 15 min.
                 now += 5 * 60_000;
-                assert.equal((await unpaired.client.listTools()).tools.length, 25);
+                assert.equal((await unpaired.client.listTools()).tools.length, 26);
                 now += 10 * 60_000; // reaches 15-min unpairedMcpTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
