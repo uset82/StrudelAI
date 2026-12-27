@@ -18,7 +18,7 @@ Combined with the existing W2 cut-off/replay tests (cue cancel replay after the 
 
 ## Verification
 
-`npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **23/23**; ESLint clean on the test file.
+`npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **24/24** at final DS-CH2 state (W1 8 + W2 16; 23/23 when this test was added); ESLint clean on the test file.
 
 ## Not covered / limits
 

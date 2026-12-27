@@ -37,7 +37,7 @@ Delivered first in `ee2f609`; this pass adds node-suite drift guards and example
 
 | Command | Result |
 | --- | --- |
-| `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` | **21/21 pass** (W2 now also asserts R2 key env override / weak-key refusal / missing-key failure) |
+| `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` | **24/24 pass** at final DS-CH2 state (21/21 at this delivery; W2 also asserts R2 key env override / weak-key refusal / missing-key failure) |
 | `node --test "tools/studio-hosted/tests/*.test.mjs"` | **104 tests: 99 pass, 5 skipped (live URL), 0 fail** — adds `contract` (3), `parity` (2), `v14-examples` (3) to the previous 96 |
 | `npx tsx --test --test-force-exit test_studio_hosted_mcp.ts` | **7/7 pass** (32 tools; Antigravity’s `6e3fee9` update confirmed) |
 | `npx tsx --test --test-force-exit test_studio_hosted_v12.ts` | **14/14 pass** |

@@ -373,7 +373,7 @@ and HUD views.
 - `test_studio_hosted_mcp.ts` is the existing v1.0–v1.3 contract suite. It asserts the 25-tool
   list/count; it was bumped to 26 at Gate 1 and must be bumped to **32** at Gate 2 (Antigravity
   owns that file; DS-W1/DS-W2 do not edit it).
-- `test_dj4_deepseek_w2.ts` (DS-W2, 13 tests) validates: the 32-tool catalogue and `hosted_help`
+- `test_dj4_deepseek_w2.ts` (DS-W2 had 13 tests; now 16 after CH0.04/CH2.11/CH2.10) validates: the 32-tool catalogue and `hosted_help`
   parity; HUD / crate browse / isolated preview / deck perform / atomic bundle / cue replace &
   cancel over the real hosted route (unpaired, revoked/expired/unshared grants, invalid bundle
   storing nothing, 50 ms cutoff both sides, `cue_not_found`, scope enforcement, replay and

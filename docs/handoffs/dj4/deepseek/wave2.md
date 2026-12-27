@@ -2,6 +2,8 @@
 
 **Status:** delivered for review. **Lane:** `deepseek` only. **Base:** `5b4c515` → Gate-1 integration `70909dd`. Built on branch `agy/live-dj-championship-v4`; no shared files outside the DeepSeek lane were edited.
 
+> **Historical snapshot (DS-W2).** Counts in this file (13 W2 tests, 21/21 total) are from the DS-W2 delivery; DS-W2 was later accepted at `ee2f609`. Current state after CH2.08/CH2.09/CH2.14 acceptance (`0bcbaf5`) and DS-CH2 acceptance (`b8fde3a`): W2 has **16 tests**, W1+W2 = **24/24**, node suite = 104 (99 pass, 5 live-skipped, 0 fail). See `ds-ch2.md` for the wave-2 additions and the integration summary.
+
 ## 1. What shipped
 
 ### A. MCP v1.4 — server, stdio and CLI parity (DJ4.52–DJ4.54 / CH2.09)
