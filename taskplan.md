@@ -361,3 +361,27 @@ Tracks sequential execution of the `#studio=arrange` Living Arrangement Studio u
 - [x] **DJ3.26** Pass all 30 browser tests (`npm run test:browser`, 30/30 PASS, 0 failed) plus `tools/test-live-take-archive.mjs` and 5-viewport/cold-load checks (`0` cold `AudioContext`s, `0` cold `Worker`s, `0` cold-blue styles).
 - [x] **DJ3.27** Execute and pass end-to-end `bench:live-dj` runs across `protocol-v1` (`sunrise-64` **100/100**) and `arena-v2` (`arena-crowd-curveball-64` **100/100**, `arena-festive-deep-house-64` **98/100**) with verified `48 kHz` Stereo WAV (`-12.0 LUFS`, `-2.6 dBTP`) and `1280×720` H.264 + `48 kHz` Stereo AAC showcase `.mp4`.
 - [x] **DJ3.28** Clean temporary `scratch/` outputs, commit & push `agy/live-dj-arena-v3`, open Pull Request, switch back to `main`, release `../.delegator` claim, and publish final `walkthrough.md`.
+
+
+---
+
+# Smart Strudel Coding Chat, Code Hygiene & Musical Intelligence (`SC1.01–SC1.18`)
+
+- [x] **SC1.01** Claimed `D:\Proyectos\StrudelAI-main\StrudelAI-main` in `../.delegator` and branched `agy/smart-coding-chat-v2` from `origin/main` (`879eedb`).
+- [x] **SC1.02** Built `src/lib/studio/strudelCodeHygiene.ts` to flatten bare nested `stack(stack(...))`, prune dead `silence` / all-rest `~` / outer `.gain(0)` layers, deduplicate identical sibling layers, repair off-by-one step grids (`7 -> 8`, `15 -> 16`, `31 -> 32`), and normalize LilyPond accidentals and method aliases.
+- [x] **SC1.03** Added `test_strudel_code_hygiene.ts` covering nested stacks, `.gain(0.0)` dead layers, duplicate bass lines, off-by-one 15-step repairs, and intentional odd-meter preservation.
+- [x] **SC1.04** Added `selectStem?: boolean` to `applyStemEdits` (`src/store/useWorkstationStore.ts`) and passed `{ selectStem: false }` in `src/hooks/useHomeSoundChat.ts` so quick chips do not lock `selectedStem`.
+- [x] **SC1.05** Unlocked whole-groove/band/intensifier scope (`isWholeGrooveEvolution`, `resolveTargetStem`) in `src/lib/music-agent/codingAssistant.ts`.
+- [x] **SC1.06** Added `inferSessionGenre(prompt, history, source)` and expanded percussion/brass catalog & hand-percussion gain rules in `src/lib/music-agent/codingAssistant.ts`.
+- [x] **SC1.07** Wired `preCleanProviderCandidate`, missing-track `null` filling, and line-trimmed `findUniqueAnchorInExcerpt` into `validateAnswer`.
+- [x] **SC1.08** Added deterministic 2-stage progressive `contextualGrooveFallback` and widened `CodingProposal['author']` in `src/lib/music-agent/codingContract.ts` to `'openrouter' | 'builtin'`.
+- [x] **SC1.09** Upgraded `src/lib/studio/homeSoundEdits.ts` with `buildContextualSubBass` (octave-below `.s("sine").lpf(140)` shadow preserving `.slow(2)` and beat-1 syncopation, flat `stack(...)` merge, duplicate prevention).
+- [x] **SC1.10** Added first-class 4-stem Cuban Salsa recipe (`salsa`, `salsa cubana`, `salsa dura`, `son cubano`, `son montuno`, `mambo`, `timba`, `guaguanco`) with calibrated `clave:2`, `vcsl_conga`/`conga`, `bongo`, `cowbell:6`, `double_bass` tumbao, `piano` montuno, and bar-1 pickup `horns` in `src/lib/music/recipes/latin.ts`, removing duplicate overrides from `genreTemplates.ts` and `styleTraits.ts`.
+- [x] **SC1.11** Updated `test_genre_recipes.ts` (`44` recipes) and `test_agent_routing.ts` (`clave:2`, `bongo`, `double_bass`, `horns`), verified with `test_strudel_strudel.ts` and `test_strudel_harmony.ts`.
+- [x] **SC1.12** Expanded Spanish musical vocabulary and added `detectConversationLanguage(prompt, history)` in `src/lib/music/multilingualChat.ts`.
+- [x] **SC1.13** Updated `src/components/CodingReviewCard.tsx` and `src/components/CodingReviewCard.module.css` to visually separate retryable errors from retained prior code (`Previous applied code (kept safe)`, collapsed by default).
+- [x] **SC1.14** Added 7-turn Salsa transcript replay tests in `test_coding_assistant.ts` and sub-bass hygiene regressions in `test_music_quality.ts`.
+- [x] **SC1.15** Passed `npx tsc --noEmit` (0 errors), `npm run lint` (0 errors), targeted coding/hygiene/routing/recipe tests (`49/49`), `npm run test:music-quality`, `test_agent_validator.ts` (`66/66`), `npm run test:studio` (`332/333`, 1 skipped), `npm run test:studio-hosted` (`91/96`, 5 skipped), `npm run test:studio-hosted-pairing` (`78/79`, 1 skipped), and `npm run build`.
+- [x] **SC1.16** Passed live Home 4-turn Salsa + sub-bass + sabor + más sabor Playwright replay (`0` cold `AudioContext`/`Worker`, post-limiter `-14.8 LUFS`, `-0.6 dBTP`, `0.9337` peak, all 4 stems balanced `-26.32` to `-19.81 dB`) and `npm run test:browser` (`30/30` PASS, `0` failed).
+- [x] **SC1.17** Updated `taskplan.md` and `walkthrough.md` Part III with before/after Strudel code and measured verification metrics.
+- [x] **SC1.18** Committed, pushed `agy/smart-coding-chat-v2`, opened PR, stopped dev server, cleaned `scratch/`, switched back to clean `main`, and released `../.delegator` claim.

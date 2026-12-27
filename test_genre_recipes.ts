@@ -29,7 +29,7 @@ const open = buildMusicContext({ currentCode: null, currentState: { bpm: 100, tr
     .map(([id, pattern]) => [id, { id, pattern, muted: false }])) } as never });
 
 test('every recipe is music the studio accepts, in the range of its instruments', () => {
-    assert.equal(RECIPE_KEYS.length, 43);
+    assert.equal(RECIPE_KEYS.length, 44);
     for (const key of RECIPE_KEYS) {
         const { play, bpm, tempo, avoid, names } = GENRE_RECIPES[key], bars = Array.from({ length: 16 }, () => [] as string[]);
         assert.ok(tempo[0] <= bpm && bpm <= tempo[1], `${key}: ${bpm} BPM lies outside its own range`);

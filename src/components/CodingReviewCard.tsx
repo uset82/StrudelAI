@@ -19,19 +19,24 @@ export function CodingReviewCard({ review, failure, busy, onPreview, onApply, on
     const retry = <button type="button" disabled={busy} className="optical-key" onClick={onRetry}>Retry</button>;
     if (!review && !failure) return null;
     const applied = review?.status === 'playing' || review?.status === 'applied';
+    const retainedAfterFailure = Boolean(failure && review);
+    const reviewHeading = retainedAfterFailure
+        ? (applied ? 'Previous applied code (kept safe)' : 'Previous code draft (kept safe)')
+        : review?.workspace && applied
+            ? 'Code updated in workspace'
+            : review?.author === 'builtin'
+                ? `Built-in generator · ${applied ? 'Applied code' : 'Code draft'}`
+                : applied ? 'Applied code' : 'Code draft';
     return <section className={styles.card} aria-label="Coding assistant review">
-        {failure && <div>
+        {failure && <div className={styles.failureBlock}>
             <p role="status">{failure.message}</p>
             <div className={styles.actions}>{retry}
                 {failure.builtInAvailable && <button type="button" className="optical-key" disabled={busy} onClick={onLocal}>Try built-in take</button>}
             </div>
         </div>}
-        {review && <div>
-            <strong>{review.workspace && applied ? 'Code updated in workspace'
-                : review.author === 'builtin'
-                    ? `Built-in generator · ${applied ? 'Applied code' : 'Code draft'}`
-                    : applied ? 'Applied code' : 'Code draft'}</strong>
-            {!review.workspace && <details open={!applied} key={review.source}>
+        {review && <div className={retainedAfterFailure ? styles.retainedReview : undefined}>
+            <strong>{reviewHeading}</strong>
+            {!review.workspace && <details open={!applied && !retainedAfterFailure} key={review.source}>
                 <summary>Code</summary><pre tabIndex={0}>{review.source}</pre>
             </details>}
             {diff && <details><summary>Changes</summary><pre tabIndex={0}>{diff}</pre></details>}

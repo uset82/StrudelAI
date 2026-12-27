@@ -172,7 +172,7 @@ export interface WorkstationStoreState {
     setCode: (code: string) => void;
     launchStem: (stem: InstrumentType, playbackOnly?: boolean) => Promise<void>;
     setStemPattern: (stem: InstrumentType, pattern: string, play?: boolean) => Promise<void>;
-    applyStemEdits: (patterns: Partial<WorkstationStemPatterns>, options?: { play?: boolean; isolateIdlePad?: InstrumentType }) => Promise<void>;
+    applyStemEdits: (patterns: Partial<WorkstationStemPatterns>, options?: { play?: boolean; isolateIdlePad?: InstrumentType; selectStem?: boolean }) => Promise<void>;
     setStemGain: (stem: InstrumentType, gain: number) => void;
     setTracks: (tracks: Partial<WorkstationStemPatterns>, syncCode?: boolean) => void;
     evaluateLiveCode: (code?: string) => Promise<void>;
@@ -283,7 +283,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     setStemPattern: (stem, pattern, play = true) =>
         get().applyStemEdits({ [stem]: pattern }, { play, isolateIdlePad: stem }),
 
-    applyStemEdits: async (patterns, { play = true, isolateIdlePad } = {}) => {
+    applyStemEdits: async (patterns, { play = true, isolateIdlePad, selectStem = true } = {}) => {
         const state = get();
         const idle = !state.isPlaying && !state.isCueing;
         const edited = WORKSTATION_STEMS.filter(stem => typeof patterns[stem] === 'string');
@@ -308,7 +308,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
             if (soloing) stemSolo[stem] = true;
         }
         set({
-            tracks, appliedCode, selectedStem: edited[0], stemMuted, stemSolo,
+            tracks, appliedCode, selectedStem: selectStem ? edited[0] : state.selectedStem, stemMuted, stemSolo,
             code: state.code === state.appliedCode ? appliedCode : state.code,
             validationError: null, audioError: null,
         });

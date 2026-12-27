@@ -57,11 +57,13 @@ async function main() {
     for (const codingContext of [undefined, { history }, { history, action: 'builtin' }]) {
         const take = await (await post({ prompt: spanishPrompt, codingContext, currentState: fixture })).json();
         assert.equal(take.type, 'update_tracks');
-        assert.match(take.thought, codingContext ? /batería, bajo y melodía/ : /tumbao/);
-        assert.match(take.tracks.drums, /vcsl_wood/);
+        assert.match(take.thought, codingContext ? /batería, bajo, melodía y metales\/voz/ : /tumbao/);
+        assert.match(take.tracks.drums, /\bclave:2\b/);
         assert.match(take.tracks.drums, /vcsl_conga/);
-        assert.match(take.tracks.bass, /aether_rock_bass/);
+        assert.match(take.tracks.drums, /\bbongo:/);
+        assert.match(take.tracks.bass, /double_bass/);
         assert.match(take.tracks.melody, /piano/);
+        assert.match(take.tracks.voice, /horns/);
         assert.doesNotMatch(take.tracks.bass, /lpf\(220\)|f#-1/);
         if (codingContext) assert.equal(take.disposition, 'play');
     }
@@ -84,7 +86,7 @@ async function main() {
     const events = async (code: string) => (await core.evaluate(code)).pattern.queryArc(0, 2) as
         Array<{ whole: { begin: number }; value: { s: string; note?: string } }>;
     const drums = await events(salsa.tracks.drums);
-    const clave = drums.filter(hit => hit.value.s === 'vcsl_wood').map(hit => Number(hit.whole.begin));
+    const clave = drums.filter(hit => hit.value.s === 'clave').map(hit => Number(hit.whole.begin));
     assert.deepEqual(clave, [0, 3 / 8, 3 / 4, 1 + 1 / 4, 1 + 1 / 2], '3–2 son clave over two bars');
     assert.ok(drums.some(hit => hit.value.s === 'vcsl_conga'));
     const bass = await events(salsa.tracks.bass);
@@ -95,10 +97,10 @@ async function main() {
         'the montuno sounds chord tones together');
 
     const shifted = await (await post({ prompt: salsaPrompt, workstationContext: { ...workstation, musicalKey: 'D minor' } })).json();
-    assert.deepEqual((await events(shifted.tracks.bass)).map(hit => hit.value.note), ['a2', 'c2', 'g2', 'd2'],
+    assert.deepEqual((await events(shifted.tracks.bass)).map(hit => hit.value.note), ['a1', 'g2', 'd2', 'a1'],
         'the API transposes the tumbao from C to D exactly once');
     const percOnly = await (await post({ prompt: 'salsa drums only', generationMode: 'preview' })).json();
-    assert.match(percOnly.tracks.drums, /vcsl_wood/);
+    assert.match(percOnly.tracks.drums, /\bclave:2\b/);
     for (const id of ['bass', 'melody', 'voice', 'fx']) assert.equal(percOnly.tracks[id], 'silence');
 
     for (const currentState of [null, fixture]) {

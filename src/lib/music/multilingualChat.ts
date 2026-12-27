@@ -65,9 +65,9 @@ export function detectLanguage(text: string): SupportedLanguage {
         return 'pt';
     }
 
-    // 3. Spanish signals
+    // 3. Spanish signals (greetings, slang, musical instructions, and unaccented follow-ups like "aun mas sabor")
     if (
-        /(?:^|\s|[¿¡?!.,])(hola|holi|buenas|buen\s+d[ií]a|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|hablas?|espa[ñn]ol|castellano|qu[eé]\s+tal|qu[eé]\s+onda|qu[eé]\s+pasa|qu[eé]\s+hubo|c[oó]mo\s+est[aá]s|c[oó]mo\s+andas|qui[eé]n\s+eres|qu[eé]\s+puedes|c[oó]mo\s+funciona|ayuda|gracias|muchas\s+gracias|por\s+favor|amigo|amiga|perro|perri|perrito|causa|mano|hermano|pana|compa|compadre|wey|g[uü]ey|chamo|parce|parcero|lanza|suelta|tira|dale|m[eé]tele|ponle|vamos|wena|m[uú]sica|canci[oó]n|ritmo|bater[ií]a|cumbia|peruana|per[uú]|puedes\s+hablar|idiomas?|entiendes|claro|vale|perfecto|genial|expl[ií]came|cu[eé]ntame|qu[eé]\s+es)(?:$|\s|[¿¡?!.,])/iu.test(lower) ||
+        /(?:^|\s|[¿¡?!.,])(hola|holi|buenas|buen\s+d[ií]a|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|hablas?|espa[ñn]ol|castellano|qu[eé]\s+tal|qu[eé]\s+onda|qu[eé]\s+pasa|qu[eé]\s+hubo|c[oó]mo\s+est[aá]s|c[oó]mo\s+andas|qui[eé]n\s+eres|qu[eé]\s+puedes|c[oó]mo\s+funciona|ayuda|gracias|muchas\s+gracias|por\s+favor|amigo|amiga|perro|perri|perrito|causa|mano|hermano|pana|compa|compadre|wey|g[uü]ey|chamo|parce|parcero|lanza|suelta|tira|dale|dame|m[eé]tele|ponle|ponme|pon|toca|t[oó]came|vamos|wena|a[uú]n|m[aá]s|menos|sabor|sabroso|fuego|duro|bailable|movido|caliente|az[uú]car|salsa\s+cubana|cubana|cubano|tumbao|montuno|guajeo|campana|timbal(?:es)?|bajo|subbajo|metales|trompetas?|tromb[oó]n(?:es)?|acordes|melod[ií]a|percusi[oó]n|sube|s[uú]bele|baja|b[aá]jale|agrega|agr[eé]gale|a[ñn]ade|quita|qu[ií]tale|cambia|corrige|arregla|mejora|hazlo|hazme|m[uú]sica|canci[oó]n|ritmo|bater[ií]a|cumbia|peruana|per[uú]|puedes\s+hablar|idiomas?|entiendes|claro|vale|perfecto|genial|expl[ií]came|cu[eé]ntame|qu[eé]\s+es)(?:$|\s|[¿¡?!.,])/iu.test(lower) ||
         /[ñ]/i.test(lower)
     ) {
         return 'es';
@@ -97,6 +97,27 @@ export function detectLanguage(text: string): SupportedLanguage {
     }
 
     return spanishMusicCommand(text) ? 'es' : 'en';
+}
+
+const EXPLICIT_ENGLISH_SIGNAL = /\b(please|make|write|compose|create|play|add|remove|change|replace|layer|turn|more|less|drums?|bass(?:line)?|melody|voice|vocals?|chords?|brighter|darker|warmer|louder|quieter|faster|slower|how|why|what)\b/i;
+
+/**
+ * Resolve the conversation language for a prompt, inheriting Spanish (or another non-English language)
+ * from recent user turns when a short follow-up prompt has no explicit English markers.
+ */
+export function detectConversationLanguage(
+    prompt: string,
+    history: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }> = [],
+): SupportedLanguage {
+    const direct = detectLanguage(prompt);
+    if (direct !== 'en' || EXPLICIT_ENGLISH_SIGNAL.test(prompt)) return direct;
+    for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].role !== 'user') continue;
+        const prior = detectLanguage(history[i].content);
+        if (prior !== 'en') return prior;
+        if (EXPLICIT_ENGLISH_SIGNAL.test(history[i].content)) return 'en';
+    }
+    return direct;
 }
 
 // DJ Feature Regexes
