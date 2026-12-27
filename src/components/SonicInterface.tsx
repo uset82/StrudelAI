@@ -4257,6 +4257,7 @@ export default function SonicInterface() {
                                 <LiveTakePanel
                                     take={liveTake}
                                     archive={archive}
+                                    fohEars={() => ears.readV3()}
                                     takeBpm={readPairedDocument().bpm}
                                     meter={meterOf(readPairedDocument().source) ?? '4/4'}
                                     agentLatencyBars={agentRttMs > 0 ? Math.max(0, Math.ceil((agentRttMs / 1000) / (60 * barBeats() / Math.max(40, readPairedDocument().bpm)))) : 0}
