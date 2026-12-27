@@ -4,7 +4,7 @@ import { ownSounds } from './ownSounds';
 import { readTuning, takeFor, takesOf, type Take } from './packInstruments';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId, type StudioSoundId } from './studioSoundCatalog';
 import { BREAKS, breakUrl, type BreakId } from './moreSoundCatalog';
-import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, browserUrl, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
+import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, browserUrl, cleanFilenameFallback, CLEAN_FILENAME_FALLBACK_TOKEN, getAllCuratedDrumSampleBanks, hasCommaPath } from './githubDrumCatalog';
 
 type SampleBank = string[] | Record<string, string[]>;
 type SampleValue = Record<string, unknown>;
@@ -97,7 +97,41 @@ function registerStudioSynthFallback(id: StudioSoundId, ctx: AudioContext): void
 
 function sampleUrl(path: string): string {
     const retry = retries.get(path);
+    // DJ4.18: once a comma-path sample failed, every later hit uses its clean-filename CC0 fallback.
+    if (retry && fallbacks.has(path)) return fallbacks.get(path)!;
     return retry ? `${path}?retry=${retry}` : path;
+}
+
+/** DJ4.18: primary comma-path URL -> clean-filename CC0 fallback URL, filled at registration time. */
+const fallbacks = new Map<string, string>();
+
+function bankUrls(bank: SampleBank): string[] {
+    return Array.isArray(bank) ? [...bank] : Object.values(bank).flat();
+}
+
+/**
+ * DJ4.18: remember a clean-filename CC0 fallback for every URL that has a comma in its path.
+ * Tuned banks map each take to the clean fallback bank's take for the same written note.
+ */
+function recordCleanFallbacks(
+    token: string,
+    bank: SampleBank,
+    takes: Take[] | null,
+    clean?: { bank: SampleBank; takes: Take[] | null } | null,
+) {
+    const cleanUrls = clean ? bankUrls(clean.bank) : cleanFilenameFallback(token);
+    const single = cleanUrls[0];
+    for (const url of bankUrls(bank)) {
+        if (!hasCommaPath(url)) continue;
+        let fallback = single;
+        if (takes && clean?.takes) {
+            const take = takes.find((entry) => entry.url === url);
+            if (take) {
+                try { fallback = takeFor(clean.takes, { note: take.pitch }).url; } catch { /* keep the single fallback */ }
+            }
+        }
+        if (fallback && fallback !== url) fallbacks.set(url, fallback);
+    }
 }
 
 export function registerStudioSounds() {
@@ -150,11 +184,23 @@ async function registerPack(url: string) {
     const [response, { PACK_TUNING }] = await Promise.all([fetch(url), import('./packTuning')]);
     if (!response.ok) throw new Error(`The sound pack answered ${response.status}.`);
     const pack = await response.json(), tuning = readTuning(PACK_TUNING);
+    const normalize = (files: SampleBank): SampleBank => Array.isArray(files)
+        ? files.map(browserUrl)
+        : Object.fromEntries(Object.entries(files).map(([note, urls]) => [note, urls.map(browserUrl)]));
+    // DJ4.18: pre-build the clean-path fallback bank for every comma-blocked token that has one.
+    const cleanBanks = new Map<string, { bank: SampleBank; takes: Take[] | null }>();
+    for (const token of Object.keys(pack)) {
+        const fallbackToken = CLEAN_FILENAME_FALLBACK_TOKEN[token];
+        const files = fallbackToken ? pack[fallbackToken] : undefined;
+        if (!files) continue;
+        const bank = normalize(files);
+        cleanBanks.set(token, { bank, takes: takesOf(bank, tuning.get(fallbackToken)) });
+    }
     processSampleMap(pack, (token: string, files: SampleBank) => {
-        const bank = Array.isArray(files) ? files.map(browserUrl)
-            : Object.fromEntries(Object.entries(files).map(([note, urls]) => [note, urls.map(browserUrl)]));
+        const bank = normalize(files);
         // Where a pack also has a marimba, the plain name keeps the studio's own.
         const name = isInstrument(token) ? 'vcsl_' + token : token, takes = takesOf(bank, tuning.get(token));
+        recordCleanFallbacks(name, bank, takes, cleanBanks.get(token));
         if (takes) registerTuned(name, bank, takes);
         else registerBank(name, bank);
     }, pack._base);
@@ -170,6 +216,7 @@ let packs: Promise<unknown> | null = null;
 export function registerGitHubDrumSounds() {
     for (const { token, urls } of getAllCuratedDrumSampleBanks()) {
         registerBank(token, [...urls]);
+        recordCleanFallbacks(token, [...urls], null);
     }
 
     // Lazily warm the full 71-kit tidal-drum-machines & 128-bank VCSL catalogs in the background
@@ -183,21 +230,34 @@ export function registerGitHubDrumSounds() {
     }
 }
 
+function raceTimeout<T>(work: Promise<T>, ms: number | null): Promise<T> {
+    if (ms === null) return work;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Sample decode timed out.')), ms);
+    });
+    return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
 function prewarmFile(path: string, id: string, ctx: AudioContext, timeoutMs: number | null = SAMPLE_TIMEOUT_MS): Promise<unknown> {
     const existing = files.get(path);
     if (existing) return existing;
 
     // SuperDough caches failed decodes by URL. Retry failed URLs separately so
     // a temporary network failure does not poison the sound for the session.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        if (timeoutMs !== null) timer = setTimeout(() => reject(new Error('Sample decode timed out.')), timeoutMs);
-    });
-    const decoded = Promise.race([Promise.resolve(loadBuffer(sampleUrl(path), ctx, id)), timeout]).catch((error: unknown) => {
+    const decoded = raceTimeout(Promise.resolve(loadBuffer(sampleUrl(path), ctx, id)), timeoutMs).catch(async (error: unknown) => {
+        // DJ4.18: the comma-path sample (or its mirror) failed — try the clean-filename CC0 fallback once.
+        const fallback = fallbacks.get(path);
+        if (fallback && fallback !== path && retries.get(path) === undefined) {
+            retries.set(path, 1);
+            try {
+                return await raceTimeout(Promise.resolve(loadBuffer(fallback, ctx, id)), timeoutMs);
+            } catch { /* fall through to the primary error */ }
+        }
         files.delete(path);
         retries.set(path, (retries.get(path) || 0) + 1);
         throw error;
-    }).finally(() => clearTimeout(timer));
+    });
     files.set(path, decoded);
     return decoded;
 }

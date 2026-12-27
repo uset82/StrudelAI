@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { LiveCommandOptions } from '../performanceProtocol';
 import { quartersIn } from '../../strudel/meter';
+import type { CommandUpdateItemResult, ControllerOwnershipView } from '@/lib/dj/dj4Contracts';
 import { plannedBar } from '../liveTake';
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
@@ -87,6 +88,59 @@ import {
     type HostedStartPairingResult,
     type HostedSyncResult,
 } from './types';
+
+/**
+ * DJ4.08: Lead time the browser needs to receive, acknowledge and schedule a move on its clock.
+ * Derived from the worst-case poll cadence (750 ms) plus ack slack (250 ms).
+ */
+export const HOSTED_RECONNECT_LEAD_MS = 1_000;
+
+/** DJ4.08: Meter- and tempo-aware reconnect state for the latest snapshot. */
+function computeReconnectState(
+    takeStatus: HostedTakeStatus | undefined,
+    controllerState: ControllerOwnershipView['state'],
+): {
+    bar: number;
+    beat: number;
+    bpm: number;
+    meter: string;
+    nextSafeBar: number;
+    leadTimeMs: number;
+    leadTimeBars: number;
+    sampleReadiness: 'ready' | 'warming' | 'degraded' | 'unknown';
+    controllerState: ControllerOwnershipView['state'];
+} {
+    const bar = takeStatus?.bar ?? 0;
+    const beat = takeStatus?.beatInBar ?? 1;
+    const bpm = takeStatus?.bpm ?? 120;
+    const meter = takeStatus?.meter ?? '4/4';
+    const barMs = (60_000 / bpm) * quartersIn(meter);
+    const beatMs = 60_000 / bpm;
+    const remainingInBarMs = Math.max(0, barMs - Math.max(0, beat - 1) * beatMs);
+    const barsNeeded = remainingInBarMs >= HOSTED_RECONNECT_LEAD_MS
+        ? 1
+        : 1 + Math.ceil((HOSTED_RECONNECT_LEAD_MS - remainingInBarMs) / barMs);
+    const nextSafeBar = bar + barsNeeded;
+    let sampleReadiness: 'ready' | 'warming' | 'degraded' | 'unknown' = 'unknown';
+    if (takeStatus) {
+        if (takeStatus.startBlockedReason) {
+            // A blocked start is either samples still warming/decoding or samples that failed to load.
+            sampleReadiness = /fail|error|missing|unavailable|decode/i.test(takeStatus.startBlockedReason) ? 'degraded' : 'warming';
+        } else if (takeStatus.state === 'running' || takeStatus.state === 'tail') sampleReadiness = 'ready';
+        else if (takeStatus.state === 'idle' && takeStatus.hearing) sampleReadiness = 'ready';
+    }
+    return {
+        bar,
+        beat,
+        bpm,
+        meter,
+        nextSafeBar,
+        leadTimeMs: HOSTED_RECONNECT_LEAD_MS,
+        leadTimeBars: barsNeeded,
+        sampleReadiness,
+        controllerState,
+    };
+}
 
 function sleepMs(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -2465,35 +2519,10 @@ export class HostedPairingService {
                 }
             }
 
-            for (const upd of incomingUpdates) {
-                const commandUpdateTarget = getOwnEntry(session.commands, upd.requestId);
-                const acceptedPendingAck = pendingAckMap.get(upd.requestId);
-                const effectiveStatus = acceptedPendingAck ? acceptedPendingAck.status : commandUpdateTarget?.status;
-                const isIdempotentReplay =
-                    commandUpdateTarget !== undefined &&
-                    effectiveStatus === upd.status &&
-                    (upd.status === 'completed' ||
-                        (upd.status === 'applied' && commandUpdateTarget.actualBar === upd.actualBar) ||
-                        ((upd.status === 'cancelled' || upd.status === 'expired') &&
-                            commandUpdateTarget.reason === upd.reason));
-                const validTransition =
-                    (effectiveStatus === 'scheduled' && (upd.status === 'completed' || upd.status === 'cancelled' ||
-                        // A score that would play at once or an in-memory rehearsal was held back / failed.
-                        (upd.status === 'expired' && (commandUpdateTarget?.command.type === 'perform' || commandUpdateTarget?.command.type === 'rehearse')))) ||
-                    (effectiveStatus === 'armed' && (upd.status === 'applied' || upd.status === 'cancelled' || upd.status === 'expired'));
-                const canApplyUpdate =
-                    canAckCommandEntry(commandUpdateTarget) &&
-                    commandUpdateTarget !== undefined &&
-                    commandUpdateTarget.delivered &&
-                    expectsCommandUpdate(commandUpdateTarget.command) &&
-                    (validTransition || isIdempotentReplay);
-                if (!canApplyUpdate) {
-                    return preserveSweep({
-                        ok: false,
-                        error: new HostedPairingError('invalid_ack', 'The browser cannot update this command status.', 409),
-                    });
-                }
-            }
+            // DJ4.07–08: Command update receipts are evaluated one by one AFTER the pending command
+            // acks of this same sync are applied (so `ack: scheduled` + `update: applied` in one
+            // sync is coherent). A rejected receipt is reported in `commandUpdateResults[]` with
+            // HTTP 200 and never fails the sync, so it can no longer block `expiresAt` renewal.
 
             let ackAudit: { requestId: string; status: 'staged' | 'armed' | 'applied' | 'expired' | 'rejected' } | undefined;
             if (ack && ackTarget && (ackTarget.status === 'pending' || completingReview || completingArmed || (timed && ackTarget.status === 'expired' && ack.status !== 'armed'))) {
@@ -2560,8 +2589,48 @@ export class HostedPairingService {
                       commandAction: HostedPairingAuditEvent['commandAction'];
                   }
                 | undefined;
+            const commandUpdateResults: CommandUpdateItemResult[] = [];
             for (const upd of incomingUpdates) {
                 const target = getOwnEntry(session.commands, upd.requestId);
+                const effectiveStatus = target?.status;
+                const commandType = target?.command.type;
+                const isIdempotentReplay =
+                    target !== undefined &&
+                    effectiveStatus === upd.status &&
+                    (upd.status === 'completed' ||
+                        (upd.status === 'applied' && target.actualBar === upd.actualBar) ||
+                        ((upd.status === 'cancelled' || upd.status === 'expired') && target.reason === upd.reason));
+                const validTransition =
+                    (effectiveStatus === 'scheduled' && (upd.status === 'completed' || upd.status === 'cancelled' ||
+                        // A score that would play at once or an in-memory rehearsal was held back / failed.
+                        (upd.status === 'expired' && (commandType === 'perform' || commandType === 'rehearse')) ||
+                        // DJ4.07: a startup perform/take_control move that ran at its bar before the browser
+                        // ever armed it reports `applied` directly from `scheduled`.
+                        (upd.status === 'applied' && (commandType === 'perform' || commandType === 'take_control')))) ||
+                    (effectiveStatus === 'armed' && (upd.status === 'applied' || upd.status === 'cancelled' || upd.status === 'expired'));
+                const canApplyUpdate =
+                    canAckCommandEntry(target) &&
+                    target !== undefined &&
+                    target.delivered &&
+                    expectsCommandUpdate(target.command) &&
+                    (validTransition || isIdempotentReplay);
+                if (!canApplyUpdate) {
+                    commandUpdateResults.push({
+                        requestId: upd.requestId,
+                        accepted: false,
+                        errorCode: 'invalid_ack',
+                        reason: !target
+                            ? 'There is no command with that ID in this session.'
+                            : !canAckCommandEntry(target)
+                                ? 'This session has no permission to update that command.'
+                                : !target.delivered
+                                    ? 'The command has not been delivered to this browser yet.'
+                                    : !expectsCommandUpdate(target.command)
+                                        ? 'That command does not report progress updates.'
+                                        : 'The browser cannot move this command to that status.',
+                    });
+                    continue;
+                }
                 if (target && (target.status === 'scheduled' || target.status === 'armed')) {
                     target.status = upd.status;
                     if (upd.status === 'applied') {
@@ -2580,6 +2649,11 @@ export class HostedPairingService {
                         commandAction: commandAuditAction(target.command),
                     };
                 }
+                commandUpdateResults.push({
+                    requestId: upd.requestId,
+                    accepted: true,
+                    status: upd.status,
+                });
             }
 
             // Phase 5: Enforce Performer mode `controlExpiresAt` server-side on sync.
@@ -2594,6 +2668,7 @@ export class HostedPairingService {
             };
             session.snapshot = copyHostedSnapshot(snapshot);
             session.seenSnapshots = Object.keys(mergedSeen).length > 0 ? mergedSeen : undefined;
+            const previousSyncAt = session.lastBrowserSyncAt;
             session.lastBrowserSyncAt = currentNow;
             // F-016: sliding renewal while owner tab syncs, capped at createdAt + maxSessionLifetimeMs (4h default).
             const slidExpiresAt = Math.min(currentNow + this.sessionTtlMs, session.createdAt + this.maxSessionLifetimeMs);
@@ -2719,6 +2794,16 @@ export class HostedPairingService {
             }
 
             const includeCommandField = canDeliverPerform || deliveredCommand !== null || commandAckResult !== undefined;
+            // DJ4.08: controller ownership + reconnect state. `disconnected_holding` means this sync
+            // resumed after more than half the browser lease had gone quiet while paired.
+            const controllerState: ControllerOwnershipView['state'] = activeControl
+                ? 'ai_active'
+                : !paired
+                    ? 'idle'
+                    : currentNow - previousSyncAt > this.browserLeaseMs / 2
+                        ? 'disconnected_holding'
+                        : 'idle';
+            const reconnect = computeReconnectState(snapshot.takeStatus, controllerState);
             const value: HostedSyncResult = {
                 paired,
                 pending: pendingItem,
@@ -2729,6 +2814,13 @@ export class HostedPairingService {
                 ...(deliveredCommands !== undefined ? { commands: deliveredCommands } : {}),
                 ...(commandAckResult ? { commandAckResult } : {}),
                 ...(commandAckResults ? { commandAckResults } : {}),
+                ...(commandUpdateResults.length > 0 ? { commandUpdateResults } : {}),
+                reconnect,
+                nextSafeBar: reconnect.nextSafeBar,
+                leadTimeMs: reconnect.leadTimeMs,
+                leadTimeBars: reconnect.leadTimeBars,
+                sampleReadiness: reconnect.sampleReadiness,
+                controllerState,
             };
 
             return {
