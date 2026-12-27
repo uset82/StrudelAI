@@ -225,7 +225,7 @@ test('explicit local salsa with a kick exclusion retains bass, piano montuno, an
     if (local.type === 'update_tracks') {
         assert.equal(local.bpm, 96);
         assert.equal(local.author, 'builtin');
-        assert.match(local.tracks.bass ?? '', /aether_rock_bass/);
+        assert.match(local.tracks.bass ?? '', /double_bass/);
         assert.match(local.tracks.melody ?? '', /\bpiano\b/);
         assert.match(local.tracks.drums ?? '', /\bvcsl_conga\b/);
         assert.doesNotMatch(local.tracks.drums ?? '', /(?:^|[^a-z0-9])(?:bd|kick)(?:$|[^a-z0-9])/i);
@@ -385,5 +385,118 @@ test('casual Spanish slang greetings reply warmly in Spanish and plain banter ne
     assert.equal(drop.type, 'update_tracks');
     if (drop.type === 'update_tracks') {
         assert.equal(drop.disposition, 'play');
+    }
+});
+
+test('7-turn Salsa transcript regression: unlocks selectedStem on "dale mas sabor", cleans stack/gain(0) bloat, keeps Spanish, and evolves full band on "aun mas mas sabor"', async () => {
+    // Turn 1: "toca una salsa" -> instant 4-stem Cuban Salsa built-in take
+    const turn1 = await answerCodingRequest(input('toca una salsa'));
+    assert.equal(turn1.type, 'update_tracks');
+    if (turn1.type !== 'update_tracks') throw Error('expected update_tracks');
+    assert.equal(turn1.bpm, 176);
+    assert.match(turn1.tracks.drums ?? '', /clave:2/);
+    assert.match(turn1.tracks.bass ?? '', /double_bass/);
+    assert.match(turn1.tracks.melody ?? '', /piano/);
+    assert.match(turn1.tracks.voice ?? '', /horns/);
+
+    const history: CodingContext['history'] = [
+        { role: 'user', content: 'toca una salsa' },
+        { role: 'assistant', content: turn1.thought },
+    ];
+
+    // Turn 2: "una salsa cubana" -> reaches OpenRouter with salsa genreExample & auto-repairs omitted null keys + LilyPond accidentals
+    let turn2Calls = 0;
+    const turn2 = await answerCodingRequest(input('una salsa cubana', { history }), async messages => {
+        turn2Calls++;
+        const payload = JSON.parse(messages.at(-1)!.content);
+        assert.equal(payload.genreGuidance?.genre, 'salsa');
+        assert.ok(payload.genreExample?.drums, 'must pass salsa genreExample to model');
+        return JSON.stringify({
+            type: 'update_tracks',
+            thought: 'Salsa cubana a 176 BPM con clave 3-2, conga, bajo tumbao y montuno de piano en C menor.',
+            bpm: 176,
+            tracks: {
+                drums: "stack(s('<[clave:2 ~ ~ clave:2 ~ ~ clave:2 ~] [~ ~ clave:2 ~ clave:2 ~ ~ ~]>').gain(1.4), s('~ vcsl_conga:1 vcsl_conga:0 conga:18 ~ vcsl_conga:1 conga:24 conga:24').gain(1.2))",
+                bass: "note(m('~ ~ g2 ~ ~ bes1 ~ ~ ~ ~ f2 ~ ~ c2 ~')).slow(2).s('double_bass').gain(0.76)",
+                melody: "note(m('~ [g4,ees5] ~ c5 ~ [ees4,g4] ~ [d4,f4] bes4 ~ [d4,f4] ~ <bes4 d5> [f4,bes4] ~ [ees4,g4]')).slow(2).s('piano').reverb(0.18).gain(0.45)",
+            },
+        });
+    });
+    assert.equal(turn2Calls, 1, 'auto-repaired LilyPond notes, .reverb(), omitted null keys, and 15->16 tumbao in 1 pass');
+    assert.equal(turn2.type, 'update_tracks');
+    if (turn2.type !== 'update_tracks') throw Error('expected update_tracks');
+    assert.ok(!turn2.tracks.bass?.includes('bes1'), 'LilyPond bes1 must normalize to bb1');
+    assert.match(turn2.tracks.melody ?? '', /\.room\(0\.18\)/);
+
+    history.push({ role: 'user', content: 'una salsa cubana' }, { role: 'assistant', content: turn2.thought });
+
+    // Simulate bloated editor buffer + sticky selectedStem: 'bass' from previous quick edits:
+    const bloatedSource = `stack(
+  // drums
+  stack(s('vcsl_wood ~ vcsl_wood vcsl_wood ~ vcsl_wood ~ ~ vcsl_wood ~ vcsl_wood vcsl_wood ~ vcsl_wood ~ ~').slow(2).gain(0.15), s('~ vcsl_conga:1 vcsl_conga:0 ~ ~ vcsl_conga:1 vcsl_conga:0 vcsl_conga:0').gain(0.2)),
+  // bass
+  stack(
+    stack(
+      note(m('~ ~ g2 ~ ~ bb1 ~ ~ ~ ~ f2 ~ ~ c2 ~')).slow(2).s('aether_rock_bass').clip(2.7).rel(0.07).gain(0.28),
+      note(m('~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~')).slow(2).s('aether_rock_bass').gain(0.0)
+    ),
+    note("~ ~ g1 ~ ~ bb1 ~ ~ ~ ~ f1 ~ ~ c1 ~ ~").slow(2).s("sine").lpf(140).release(0.16).gain(0.32)
+  ),
+  // melody
+  note(m('~ [g4,eb5] ~ c5 ~ [eb4,g4] ~ [d4,f4] bb4 ~ [d4,f4] ~ <bb4 d5> [f4,bb4] ~ [eb4,g4]')).slow(2).s('piano').gain(0.42)
+)`;
+    const stuckBassDoc = {
+        documentId: 'home/take-1',
+        revision: 4,
+        sourceHash: 'b'.repeat(64),
+        source: bloatedSource,
+    };
+
+    // Turn 4: "dale mas sabor ala salsa" -> MUST unlock full editableRange (NOT trapped in selectedStem: 'bass'!)
+    const turn4 = await answerCodingRequest({
+        prompt: 'dale mas sabor ala salsa',
+        coding: { document: stuckBassDoc, history, selectedStem: 'bass' },
+        music: buildMusicContext({ currentCode: bloatedSource, currentState: { bpm: 176, scale: 'C minor' } }),
+    }, async messages => {
+        const payload = JSON.parse(messages.at(-1)!.content);
+        assert.equal(payload.selectedStem, undefined, 'whole-groove prompt must clear sticky selectedStem');
+        assert.deepEqual(payload.editableRange, { start: 0, end: bloatedSource.length }, 'editableRange must cover full score');
+        assert.equal(payload.genreGuidance?.genre, 'salsa', 'session genre must resolve to salsa');
+        return JSON.stringify({
+            type: 'update_tracks',
+            thought: '¡Más sabor para toda la salsa con campana, bongó y metales de mambo!',
+            bpm: 176,
+            tracks: {
+                drums: "stack(s('<[clave:2 ~ ~ clave:2 ~ ~ clave:2 ~] [~ ~ clave:2 ~ clave:2 ~ ~ ~]>').gain(1.5), s('~ vcsl_conga:1 vcsl_conga:0 conga:18 ~ vcsl_conga:1 conga:24 conga:24').gain(1.25), s('cowbell:6 ~ cowbell:6 [~ cowbell:6]').gain(1.05))",
+                bass: "stack(note('<[~ ~ ~ g1 ~ ~ f2 ~] [~ ~ ~ c2 ~ ~ g1 ~]>').s('double_bass').gain(0.8), note('<[~ ~ ~ g1 ~ ~ f1 ~] [~ ~ ~ c1 ~ ~ g1 ~]>').s('sine').lpf(140).gain(0.32))",
+                melody: "note('<[~ [eb4,g4,c5] ~ c4 ~ [eb4,g4] ~ [f4,ab4]] [c5 ~ [f4,ab4] ~ d4 [f4,ab4,c5] ~ [d4,g4,b4]]>').s('piano').clip(0.75).gain(0.46)",
+                voice: "note('<~ [~ ~ [g4,c5] ~ [ab4,c5] [g4,b4] ~ ~]>').s('horns').clip(0.8).room(0.22).gain(0.62)",
+                fx: null,
+            },
+        });
+    });
+    assert.equal(turn4.type, 'update_tracks');
+    if (turn4.type === 'update_tracks') {
+        assert.match(turn4.tracks.voice ?? '', /horns/);
+        assert.match(turn4.tracks.drums ?? '', /cowbell:6/);
+    }
+
+    history.push({ role: 'user', content: 'dale mas sabor' }, { role: 'assistant', content: '¡Más sabor en toda la banda!' });
+
+    // Turn 7: "aun mas mas sabor" when free OpenRouter model produces broken syntax twice ->
+    // MUST stay in Spanish, clean all .gain(0) / nested stack bloat, and return a validated multi-stem salsa mambo upgrade!
+    const turn7 = await answerCodingRequest({
+        prompt: 'aun mas mas sabor',
+        coding: { document: stuckBassDoc, history, selectedStem: 'bass' },
+        music: buildMusicContext({ currentCode: bloatedSource, currentState: { bpm: 176, scale: 'C minor' } }),
+    }, async () => '{{{broken free-model output');
+    assert.equal(turn7.type, 'code_proposal', 'must recover via contextual salsa groove upgrade instead of syntax snag');
+    if (turn7.type === 'code_proposal') {
+        assert.match(turn7.thought, /sabor|orquesta|mambo|Descarga/i, 'thought must stay in Spanish');
+        assert.doesNotMatch(turn7.thought, /small syntax snag/i);
+        assert.ok(!turn7.source.includes('gain(0.0)'), 'cleaned score must strip dead .gain(0.0) layers');
+        assert.match(turn7.source, /cowbell:6/, 'must add mambo cowbell');
+        assert.match(turn7.source, /horns/, 'must add mambo horns');
+        assert.ok(checkAssistantEdit(bloatedSource, turn7.source).ok);
     }
 });

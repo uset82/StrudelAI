@@ -221,25 +221,6 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         requiredTracks: ['drums', 'bass'],
         qualityNotes: ['Leaves room for rap vocals', 'No melodic sine lead unless requested', '808-style bass is low and filtered', 'Kick and snare stay clear'],
     },
-    salsa: {
-        id: 'salsa',
-        aliases: ['salsa'],
-        intentTags: ['salsa', 'son clave', 'tumbao', 'montuno'],
-        bpm: 176,
-        key: 'C minor',
-        scale: 'C minor',
-        thought: 'Salsa with a two-bar 3–2 son clave and congas. The bass anticipates each chord change under a syncopated piano montuno.',
-        tracks: tracks({
-            // Each cycle is one 4/4 bar. Clave strikes 1, 2-and, 4 | 2, 3.
-            drums: "stack(s('vcsl_wood ~ ~ vcsl_wood ~ ~ vcsl_wood ~ ~ ~ vcsl_wood ~ vcsl_wood ~ ~ ~').slow(2).gain(0.34), " +
-                "s('~ vcsl_conga:1 vcsl_conga:0 ~ ~ vcsl_conga:1 vcsl_conga:0 vcsl_conga:0').gain(0.46), " +
-                "s('vcsl_cabasa:1 vcsl_cabasa:0').fast(4).gain(0.13))",
-            bass: "note(m('~ ~ ~ g2 ~ ~ bb1 ~ ~ ~ ~ f2 ~ ~ c2 ~')).slow(2).s('aether_rock_bass').clip(2.7).rel(0.07).gain(0.64)",
-            melody: "note(m('~ [g4,eb5] ~ c5 ~ [eb4,g4] ~ [d4,f4] bb4 ~ [d4,f4] ~ <bb4 d5> [f4,bb4] ~ [eb4,g4]')).slow(2).s('piano').fm(0.8).fmh(2).fmdecay(0.05).fmsustain(0).decay(0.14).sustain(0.18).rel(0.07).gain(0.43)",
-        }),
-        requiredTracks: ['drums', 'bass', 'melody'],
-        qualityNotes: ['Five clave strokes across two bars', 'Tumbao leaves beat one open', 'Short montuno voicings anticipate the harmony'],
-    },
     latin: {
         id: 'latin',
         aliases: ['latin', 'cumbia', 'reggaeton'],

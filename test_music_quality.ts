@@ -1308,6 +1308,35 @@ async function verifyCloudflareMusicGenFallback() {
     }
 }
 
+// Regression: Home "Layer a sub bass" on a 2-bar syncopated Cuban salsa tumbao mirrors its rhythm/progression,
+// flattens top-level stack(...), repairs 15->16 off-by-one steps, and refuses duplicate sub-bass re-layering.
+{
+    const salsaHomeMix = {
+        code: '',
+        appliedCode: '',
+        activeTakeId: 'salsa-1',
+        bpm: 176,
+        bars: 4,
+        musicalKey: 'C minor',
+        tracks: {
+            drums: "s('clave:2 ~ ~ clave:2 ~ ~ clave:2 ~')",
+            bass: "note(m('~ ~ g2 ~ ~ bb1 ~ ~ ~ ~ f2 ~ ~ c2 ~')).slow(2).s('double_bass').clip(1.05).gain(0.8)",
+            melody: "note('c4 eb4 g4 c5').s('piano')",
+            voice: 'silence',
+            fx: 'silence',
+        },
+    };
+    const subEdit1 = suggestedHomeEdit('Layer a sub bass', salsaHomeMix);
+    assert.ok(subEdit1, 'first sub-bass layer on salsa tumbao must produce an edit');
+    assert.match(subEdit1!.sound, /\.slow\(2\)\.s\("sine"\)\.lpf\(140\)/, 'sub-bass must preserve 2-bar .slow(2) timing and filtered sine');
+    assert.match(subEdit1!.sound, /^note\("~ ~ g1 ~ ~ bb1 ~ ~ ~ ~ f1 ~ ~ c1 ~ ~"\)/, 'sub-bass must keep beat 1 open and repair 15->16 steps in octave 1');
+    const subEdit2 = suggestedHomeEdit('Layer a sub bass', {
+        ...salsaHomeMix,
+        tracks: { ...salsaHomeMix.tracks, bass: subEdit1!.pattern },
+    });
+    assert.equal(subEdit2, null, 're-clicking Layer a sub bass must not create nested stack(stack(...)) or duplicate sine subs');
+}
+
 void verifyStudioPlaybackPatterns().then(verifyCloudflareMusicGenFallback).then(() => {
     console.log('Music quality regression tests passed.');
 }).catch((error: unknown) => {

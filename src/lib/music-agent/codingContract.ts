@@ -25,7 +25,7 @@ export type CodingDocument = z.infer<typeof codingDocumentSchema>;
 export type CodingContext = z.infer<typeof codingContextSchema>;
 export type CodingDisposition = 'draft' | 'play';
 export type CodingProposal = {
-    type: 'code_proposal'; source: string; thought: string; bpm?: number; author: 'openrouter';
+    type: 'code_proposal'; source: string; thought: string; bpm?: number; author: 'openrouter' | 'builtin';
     disposition: CodingDisposition; documentId?: string; baseRevision?: number; sourceHash?: string;
 };
 export type CodingResponse = CodingProposal

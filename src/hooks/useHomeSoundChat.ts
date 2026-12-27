@@ -98,7 +98,10 @@ export function useHomeSoundChat({ log, unlock }: HomeSoundChatOptions) {
         if (!homeScoreMatches(proposal.base, current)) { setStale(true); return; }
         discard();
         try {
-            await current.applyStemEdits(Object.fromEntries(proposal.edits.map(edit => [edit.stem, edit.pattern])));
+            await current.applyStemEdits(
+                Object.fromEntries(proposal.edits.map(edit => [edit.stem, edit.pattern])),
+                { selectStem: false },
+            );
             current.setOledTab('code');
             setStatus(`Applied to ${proposal.edits.map(edit => CHANNEL_NAMES[edit.stem]).join(' and ')}.`);
         } catch (problem) {

@@ -7,6 +7,18 @@
     color: var(--g3d-parchment, #e4e8dc);
     font-size: .875rem;
 }
+.failureBlock {
+    padding-bottom: .15rem;
+}
+.failureBlock p {
+    margin: 0 0 .5rem;
+}
+.retainedReview {
+    margin-top: .65rem;
+    padding-top: .65rem;
+    border-top: 1px solid var(--g3d-lichen, #495944);
+    opacity: .9;
+}
 .card details { margin-block: .5rem; }
 .card summary { cursor: pointer; }
 .card pre {

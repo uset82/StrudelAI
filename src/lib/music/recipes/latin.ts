@@ -1,7 +1,26 @@
 import type { GenreRecipe } from './types';
 
-/** Latin America, the Caribbean, Spain and the Lusophone world. Salsa has its own template beside these. */
+/** Latin America, the Caribbean, Spain and the Lusophone world. */
 export const LATIN = {
+    salsa: {
+        names: ['salsa', 'salsa cubana', 'salsa dura', 'son cubano', 'son montuno', 'mambo', 'timba', 'guaguanco'],
+        artists: ['celia cruz', 'hector lavoe', 'willie colon', 'ruben blades', 'marc anthony', 'buena vista social club', 'los van van'],
+        bpm: 176, tempo: [150, 210], key: 'C minor', density: 'dense',
+        thought: 'Salsa cubana: 3–2 son clave, tumbao congas, bongo martillo and campana under an anticipated double-bass tumbao, piano montuno and mambo brass.',
+        rhythm: 'Two-bar 3–2 son clave (1, 2-and, 4 | 2, 3) locked with conga open tones on 4 and 4-and, steady bongo martillo eighths, and mambo cowbell accents.',
+        bass: 'Bajo anticipado tumbao on 2-and and 4: leave beat 1 open and anticipate the next bar’s chord on beat 4.',
+        harmony: 'Four-bar minor turnaround Cm – Fm – G7 – Cm with syncopated chord anticipations across the barline.',
+        lead: 'Percussive piano montuno guajeo in octaves and dyads answered by punchy two-part brass mambo stabs.',
+        sounds: ['clave', 'conga tumbao', 'bongo martillo', 'mambo cowbell', 'double bass', 'piano montuno', 'brass horns'],
+        form: 'Four-bar harmonic tumbao and montuno cycle with call-and-response brass mambo punches on bars 2 and 4.',
+        avoid: ['a four-on-the-floor kick', 'bass landing square on beat 1 every bar', 'inaudible percussion gains below 0.3', 'single-note electronic synth leads'],
+        play: {
+            drums: `stack(s("<[clave:2 ~ ~ clave:2 ~ ~ clave:2 ~] [~ ~ clave:2 ~ clave:2 ~ ~ ~]>").gain(1.55), s("~ vcsl_conga:1 vcsl_conga:0 conga:18 ~ vcsl_conga:1 conga:24 conga:24").gain(1.25), s("bongo:4 bongo:8 bongo:5 bongo:8 bongo:4 bongo:8 bongo:18 bongo:16").gain("[1.25 .9 1.15 .9]*2"), s("<~ [cowbell:6 ~ cowbell:6 [~ cowbell:6] ~ cowbell:6 cowbell:6 ~]>").gain(1.05))`,
+            bass: `note("<[~ ~ ~ g1 ~ ~ f2 ~] [~ ~ ~ c2 ~ ~ g1 ~] [~ ~ ~ d2 ~ ~ c2 ~] [~ ~ ~ g2 ~ d2 c2 ~]>").s("double_bass").clip(1.05).gain(.82)`,
+            melody: `note("<[~ [eb4,g4,c5] ~ c4 ~ [eb4,g4] ~ [f4,ab4]] [c5 ~ [f4,ab4] ~ d4 [f4,ab4,c5] ~ [d4,g4,b4]] [d5 ~ [f4,g4,b4] ~ g4 [d4,f4,b4] ~ [eb4,g4,c5]] [g4 ~ [eb4,g4,c5] ~ c5 [eb4,g4] d5 ~]>").s("piano").clip(.75).room(.18).gain(.46)`,
+            voice: `note("<[~ ~ ~ ~ ~ ~ [g4,c5] ~] [~ ~ [g4,c5] ~ [ab4,c5] [g4,b4] ~ ~] [~ ~ ~ ~ ~ ~ [f4,ab4] ~] [~ [g4,b4] ~ [ab4,d5] ~ [g4,eb5] [eb4,c5] ~]>").s("horns").clip(.8).room(.22).gain(.64)`,
+        },
+    },
     samba: {
         names: ['samba', 'pagode', 'batucada', 'samba enredo', 'brazilian carnival'],
         artists: ['jorge ben'],
