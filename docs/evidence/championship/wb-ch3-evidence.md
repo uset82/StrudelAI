@@ -77,7 +77,7 @@ Probe: 300 ticks, each running `SpeakerHealthTracker.frame()`, `Ears.add()` with
 | `heapDeltaKiB` (300 ticks) | `2392.8 KiB` | — |
 | `kibPerTick` | `7.98 KiB/tick` | `< 64 KiB/tick` |
 
-These are **Node-process measurements under controlled load**, not a real-time audio callback measurement on a live device; they bound allocation and CPU work, not driver jitter. **[asserted]** both bounds in `test_dj4_workbuddy_w3.ts`.
+These are **Node-process measurements under controlled load**, not a real-time audio callback measurement on a live device; they bound allocation and CPU work, not driver jitter. `msPerTick` and `heapDeltaKiB` are timing/GC-dependent and will vary slightly when the probe is re-run; all other sections of the JSON are deterministic. **[asserted]** both bounds in `test_dj4_workbuddy_w3.ts`.
 
 ---
 
