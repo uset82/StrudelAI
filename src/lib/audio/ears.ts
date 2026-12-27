@@ -203,6 +203,26 @@ export class Ears {
     }
     noteMissingSample(token: string) { this.setMissingSamples([...this.missingSamples, token]); }
 
+    /** CH3.01: metadata for the current window, available even when too few ticks exist for a reading. */
+    metadata(): HearingMetadataV3 {
+        const { moments } = this;
+        const now = clockNow();
+        const names = [...new Set(moments.flatMap(({ stems }) => Object.keys(stems)))] as InstrumentType[];
+        const silentStems = names.filter((name) => {
+            const own = moments.map(({ stems }) => stems[name] ?? NOTHING);
+            return this.reading(own).loudness <= SILENT_STEM_DB;
+        });
+        return {
+            tapPoint: this.tapPoint,
+            windowSec: this.windowSec,
+            ageMs: Math.max(0, Math.round(now - (this.lastAddedAtMs ?? now))),
+            coverageRatio: Math.round(Math.min(1, moments.length / Math.max(1, Math.round(this.windowSec / TICK))) * 1000) / 1000,
+            missingSamples: [...this.missingSamples],
+            silentStems,
+            ...(this.stale ? { staleDuringReconnect: true } : {}),
+        };
+    }
+
     /** Mark a cue that just landed so the next `readV3()` reports its 2-bar before/after delta. */
     markCue(marker: CueMarker) {
         this.cues.push({ ...marker, atTick: this.totalTicks });
@@ -298,6 +318,12 @@ export class Ears {
         };
     }
 
+    /** CH3.01: v1 reading plus its measurement point, window, age and coverage (v1 shape stays untouched). */
+    readLabeled(): (Hearing & { meta: HearingMetadataV3 }) | null {
+        const hearing = this.read();
+        return hearing ? { ...hearing, meta: this.metadata() } : null;
+    }
+
     /**
      * DJ4.13–15: the v3 FOH reading. `Hearing` / `SoundReading` above stay untouched for v1.3 wire
      * compatibility; this parallel summary adds the 4-band split, metadata, 2-bar before/after
@@ -309,22 +335,7 @@ export class Ears {
         const mixMoments = moments.map(({ mix }) => mix);
         const mixReading = this.reading(mixMoments);
         const mixCrest = computeCrestFactorDb(mixMoments, Math.max(0, ...mixMoments.map((m) => m.peak)));
-        const names = [...new Set(moments.flatMap(({ stems }) => Object.keys(stems)))] as InstrumentType[];
-        const silentStems: InstrumentType[] = [];
-        for (const name of names) {
-            const own = moments.map(({ stems }) => stems[name] ?? NOTHING);
-            if (this.reading(own).loudness <= SILENT_STEM_DB) silentStems.push(name);
-        }
-        const now = clockNow();
-        const meta: HearingMetadataV3 = {
-            tapPoint: this.tapPoint,
-            windowSec: this.windowSec,
-            ageMs: Math.max(0, Math.round(now - (this.lastAddedAtMs ?? now))),
-            coverageRatio: Math.round(Math.min(1, moments.length / Math.max(1, Math.round(this.windowSec / TICK))) * 1000) / 1000,
-            missingSamples: [...this.missingSamples],
-            silentStems,
-            ...(this.stale ? { staleDuringReconnect: true } : {}),
-        };
+        const meta = this.metadata();
         const beforeAfterDelta = this.computeBeforeAfterDelta();
         const subBassCollapseWarning = detectSubBassCollapse(moments, (list) => this.reading(list));
         return {
@@ -446,6 +457,13 @@ export class StudioEars {
         this.asked = performance.now();
         this.timer ??= setInterval(() => this.listen(), TICK * 1000);
         return this.ears.read();
+    }
+
+    /** CH3.01: labeled v1 reading plus the post-limiter v3 summary when available. */
+    readLabeled(): (Hearing & { meta: HearingMetadataV3 }) | null {
+        this.asked = performance.now();
+        this.timer ??= setInterval(() => this.listen(), TICK * 1000);
+        return this.ears.readLabeled();
     }
 
     /** DJ4.13–15: the v3 FOH reading (4 bands, metadata, before/after delta, sub-collapse warning). */

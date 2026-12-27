@@ -1,6 +1,14 @@
 import * as superdough from 'superdough';
 import type { InstrumentType } from '@/types/sonic';
-import { sampleMeterTaps, snapshotTapLevels } from './studioMixerLevels';
+import {
+    sampleMeterTaps,
+    sampleMeterTapsLabeled,
+    snapshotTapLevels,
+    snapshotTapLevelsLabeled,
+    type LabeledLevelReading,
+    type LabeledTapSnapshot,
+    type MeterMeasurementPoint,
+} from './studioMixerLevels';
 
 export const STUDIO_ORBITS: Record<InstrumentType, number> = {
     drums: 11,
@@ -173,4 +181,31 @@ export function readStudioMixerLevels(master: AnalyserNode | null) {
         const tap = source && outputTaps.get(source);
         return tap ? stereoTaps.get(tap) : undefined;
     });
+}
+
+/** CH3.01: labeled orbit reading with measurement point, window, age and coverage. */
+export function readStudioOrbitLevelLabeled(orbit: number): LabeledLevelReading {
+    const source = getStudioOrbitOutput(orbit);
+    if (!source || source.context.state !== 'running') return sampleMeterTapsLabeled(undefined, 'code_orbit');
+    return sampleMeterTapsLabeled(getMeterChannels(getOutputAnalyser(source)), 'code_orbit', ['left', 'right']);
+}
+
+/** CH3.01: labeled stem reading with measurement point, window, age and coverage. */
+export function readStudioStemLevelLabeled(track: InstrumentType): LabeledLevelReading {
+    return readStudioOrbitLevelLabeled(STUDIO_ORBITS[track]);
+}
+
+/**
+ * CH3.01: labeled snapshot of the live master and attached stems. Pass
+ * `measurementPoint: 'master_post_limiter'` when reading the post-limiter tap.
+ */
+export function readStudioMixerLevelsLabeled(
+    master: AnalyserNode | null,
+    measurementPoint: MeterMeasurementPoint = 'internal_mix',
+): LabeledTapSnapshot {
+    return snapshotTapLevelsLabeled(master ? stereoTaps.get(master) : undefined, track => {
+        const source = getStudioStemOutput(track);
+        const tap = source && outputTaps.get(source);
+        return tap ? stereoTaps.get(tap) : undefined;
+    }, measurementPoint);
 }
