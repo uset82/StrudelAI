@@ -113,6 +113,147 @@ export function measurePcmSpectrum({ channels, sampleRate }: PcmCapture, fftSize
     };
 }
 
+/** CH3.02/CH3.08: decode a 16-bit PCM RIFF/WAVE capture back to float channels. */
+export function decodeWavCapture(input: ArrayBuffer | Uint8Array): PcmCapture {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const tag = (offset: number) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
+    if (bytes.byteLength < 44 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') {
+        throw new Error('Not a RIFF/WAVE capture.');
+    }
+    let format = 0;
+    let channelCount = 0;
+    let sampleRate = 0;
+    let bitsPerSample = 0;
+    let dataOffset = -1;
+    let dataBytes = 0;
+    for (let offset = 12; offset + 8 <= bytes.byteLength;) {
+        const chunk = tag(offset);
+        const size = view.getUint32(offset + 4, true);
+        if (chunk === 'fmt ' && offset + 8 + 16 <= bytes.byteLength) {
+            format = view.getUint16(offset + 8, true);
+            channelCount = view.getUint16(offset + 10, true);
+            sampleRate = view.getUint32(offset + 12, true);
+            bitsPerSample = view.getUint16(offset + 22, true);
+        } else if (chunk === 'data') {
+            dataOffset = offset + 8;
+            dataBytes = size;
+            break;
+        }
+        offset += 8 + size + (size & 1);
+    }
+    if (format !== 1 || bitsPerSample !== 16 || channelCount < 1 || channelCount > 2 || sampleRate <= 0 || dataOffset < 0) {
+        throw new Error('Unsupported WAV capture: expected 1-2 channel 16-bit PCM.');
+    }
+    const frameSize = channelCount * 2;
+    const frames = Math.floor(Math.min(dataBytes, bytes.byteLength - dataOffset) / frameSize);
+    const channels = Array.from({ length: channelCount }, () => new Float32Array(frames));
+    for (let frame = 0; frame < frames; frame++) {
+        for (let channel = 0; channel < channelCount; channel++) {
+            const sample = view.getInt16(dataOffset + frame * frameSize + channel * 2, true);
+            channels[channel][frame] = sample < 0 ? sample / 0x8000 : sample / 0x7fff;
+        }
+    }
+    return { sampleRate, channels };
+}
+
+/** CH3.08: inter-sample peak estimate using linear oversampling (4x by default). */
+export function approximateTruePeakDbfs(channels: readonly Float32Array[], oversample = 4): number {
+    const factor = Math.max(1, Math.min(16, Math.trunc(oversample)));
+    let peak = 0;
+    for (const channel of channels) {
+        for (let i = 0; i < channel.length; i++) {
+            const a = channel[i];
+            const b = i + 1 < channel.length ? channel[i + 1] : a;
+            const lo = Math.min(a, b);
+            const hi = Math.max(a, b);
+            peak = Math.max(peak, Math.abs(a), Math.abs(b));
+            // Interpolated samples stay between a and b; take the extremum with larger magnitude.
+            if (Math.abs(lo) > Math.abs(hi)) peak = Math.max(peak, Math.abs(lo));
+            for (let k = 1; k < factor; k++) {
+                const value = a + (b - a) * (k / factor);
+                peak = Math.max(peak, Math.abs(value));
+            }
+        }
+    }
+    return amplitudeToDbfs(peak);
+}
+
+/** CH3.08: count samples at or above the clipping threshold (default -0.008 dBFS). */
+export function countClippedSamples(channels: readonly Float32Array[], threshold = 0.999): number {
+    let count = 0;
+    for (const channel of channels) for (const sample of channel) if (Math.abs(sample) >= threshold) count++;
+    return count;
+}
+
+/** CH3.08: isolated single-sample discontinuities (clicks), not musical transients. */
+export function detectPcmClicks(channels: readonly Float32Array[], threshold = 0.75) {
+    let clickCount = 0;
+    let maxAdjacentDelta = 0;
+    for (const channel of channels) {
+        for (let i = 1; i < channel.length; i++) {
+            const delta = Math.abs(channel[i] - channel[i - 1]);
+            if (delta > maxAdjacentDelta) maxAdjacentDelta = delta;
+            if (delta <= threshold) continue;
+            const before = i > 1 ? Math.abs(channel[i - 1] - channel[i - 2]) : 0;
+            const after = i + 1 < channel.length ? Math.abs(channel[i + 1] - channel[i]) : 0;
+            if (before < delta * 0.25 && after < delta * 0.25) clickCount++;
+        }
+    }
+    return { clickCount, maxAdjacentDelta: Number(maxAdjacentDelta.toFixed(4)) };
+}
+
+/** CH3.08: p95-to-p10 broadband envelope swing (dB) over short windows, used to compare pumping. */
+export function measurePumpingDb(channels: readonly Float32Array[], sampleRate: number, windowMs = 21): number | null {
+    const windowFrames = Math.max(1, Math.round(sampleRate * windowMs / 1000));
+    const envelopes: number[] = [];
+    for (const channel of channels) {
+        for (let offset = 0; offset + windowFrames <= channel.length; offset += windowFrames) {
+            let sq = 0;
+            for (let i = offset; i < offset + windowFrames; i++) sq += channel[i] * channel[i];
+            const rms = Math.sqrt(sq / windowFrames);
+            if (rms > 1e-4) envelopes.push(rms);
+        }
+    }
+    if (envelopes.length < 8) return null;
+    const sorted = [...envelopes].sort((a, b) => a - b);
+    const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))];
+    const p10 = sorted[Math.max(0, Math.floor(sorted.length * 0.1))];
+    if (!(p95 > 1e-4)) return null;
+    return Number(Math.max(0, 20 * Math.log10(p95 / Math.max(p10, p95 * 1e-2))).toFixed(1));
+}
+
+export interface PcmQaReading {
+    frames: number;
+    sampleRate: number;
+    channels: number;
+    peakDbfs: number;
+    rmsDbfs: number;
+    approximateTruePeakDbfs: number;
+    clippedSamples: number;
+    clickCount: number;
+    maxAdjacentDelta: number;
+    pumpingDb: number | null;
+}
+
+/** CH3.08: complete dual-point QA metrics from one PCM capture. */
+export function measurePcmQa(capture: PcmCapture): PcmQaReading {
+    const level = measurePcmLevel(capture.channels);
+    const { clickCount, maxAdjacentDelta } = detectPcmClicks(capture.channels);
+    return {
+        frames: capture.channels[0]?.length ?? 0,
+        sampleRate: capture.sampleRate,
+        channels: capture.channels.length,
+        peakDbfs: level.peakDbfs,
+        rmsDbfs: level.rmsDbfs,
+        approximateTruePeakDbfs: approximateTruePeakDbfs(capture.channels),
+        clippedSamples: countClippedSamples(capture.channels),
+        clickCount,
+        maxAdjacentDelta,
+        pumpingDb: measurePumpingDb(capture.channels, capture.sampleRate),
+    };
+}
+
 export function pcmToWav({ channels, sampleRate }: PcmCapture) {
     const frames = channels[0]?.length ?? 0;
     const frameSize = channels.length * 2;

@@ -12,6 +12,8 @@ import { CODE_CHANNELS, controlRange, isMixValue, mixValueHint, STRIP_CONTROL_NA
 import { DJ_MACRO_IDS, DJ_MACROS, resolveDjMacroPlacement, type DjMacroId } from '@/lib/studio/djMacros';
 import { operationCues } from '@/lib/studio/liveMixMoves';
 import type { SetRehearsalSection } from '@/lib/studio/rehearse';
+import type { HearingV3Summary } from '@/lib/dj/dj4Contracts';
+import { DjFohEarsHud } from '@/components/dj/DjFohEarsHud';
 import styles from './LiveTakePanel.module.css';
 
 export type TakeSetup = {
@@ -151,6 +153,7 @@ export function LiveTakePanel({
     onSyncEditorToLive,
     onRestoreEditorSource,
     lastCheckReport,
+    fohEars,
     agentLatencyBars = 0,
     meter = '4/4',
     timingHealth,
@@ -186,6 +189,8 @@ export function LiveTakePanel({
     onSyncEditorToLive?: () => void;
     onRestoreEditorSource?: (source: string, bpm?: number) => void;
     lastCheckReport?: TakeCheckReport | null;
+    /** DJ4.32: reads the FOH ears (`StudioEars.readV3`). Left out, the bar says the ears are not connected. */
+    fohEars?: () => HearingV3Summary | null;
     agentLatencyBars?: number;
     meter?: string;
     timingHealth?: { pageVisible: boolean; workerClockActive: boolean; lateQueriesLastSec: number; timingRisk: boolean };
@@ -771,6 +776,8 @@ export function LiveTakePanel({
                         </button>
                     )}
                 </div>
+
+                <DjFohEarsHud read={fohEars} active={panelOpen} />
 
                 <div className={styles.row}>
                     <button type="button" data-live-rehearse className="optical-key optical-key--secondary" disabled={Boolean(rehearsing)}

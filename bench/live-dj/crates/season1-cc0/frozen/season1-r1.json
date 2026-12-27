@@ -1,0 +1,526 @@
+{
+  "schemaVersion": 1,
+  "contract": "dj4-frozen-round-v1",
+  "roundId": "r1-perfect-set",
+  "taskId": "championship-r1-perfect-set",
+  "crateId": "season1-cc0",
+  "crateTitle": "Season 1 CC0 Crate — verified offline 4-stem loops",
+  "crateManifestSha256": "7dcafd034b5dcd3be2e4719aada3abb0d2c269536f4728a7661dc7bf6ed73507",
+  "analysisVersion": "dj4-2026.12-v1",
+  "playlist": [
+    {
+      "entryId": "opening",
+      "position": 0,
+      "trackId": "trk_fd53f75d4739174d",
+      "display": {
+        "title": "Aurora Drive",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "sourceSha256": "1a3277b5901df9e7da3424de211fdd333928264276915740d1c13acd7dacdfa8",
+      "stems": {
+        "drums": "a04846f68054a3587e71e671119c7d8ff032ac629008eba205336a527831533f",
+        "bass": "f6db37924954c472ab77bfdc6510447b7bcf6ac58389fa8227e3eff12cb3cb71",
+        "vocals": "00f9192883ff2867d55cba53b25addd0fd54995db839e2c8a0a6e8f0f9c14490",
+        "other": "6d854c97ca332563b6d39ce6a2296ffe57abeab79183a169e6eeb52e8cf2015b"
+      },
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 1967.213,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 3934.426,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 5901.639,
+          "label": "Outro"
+        }
+      ],
+      "beatgrid": [
+        0,
+        491.803,
+        983.607,
+        1475.41,
+        1967.213,
+        2459.016,
+        2950.82,
+        3442.623,
+        3934.426,
+        4426.23,
+        4918.033,
+        5409.836,
+        5901.639,
+        6393.443,
+        6885.246,
+        7377.049,
+        7868.852,
+        8360.656
+      ],
+      "key": {
+        "root": "A",
+        "mode": "minor",
+        "camelot": "8A"
+      },
+      "loudnessLufs": -17.505,
+      "bpm": 122,
+      "bpmVerified": true,
+      "durationSec": 8.419,
+      "phraseBars": 4,
+      "analysisVersion": "dj4-2026.12-v1",
+      "timedRunEligible": true
+    },
+    {
+      "entryId": "set-2",
+      "position": 1,
+      "trackId": "trk_89ad371dbc743c05",
+      "display": {
+        "title": "Basalt Pulse",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "sourceSha256": "c8bac4692fbf5c1d16591082e12a65552e5938df7807279ef39362644ebd196e",
+      "stems": {
+        "drums": "7c4a5a9a7895cd4d510ec4d235a5ec39cfd1628b005ecfd6b887063f64722f2e",
+        "bass": "ca08e647a8448beb82993b72b2ad12a81a83bb062711216a04f26b4a499bf1fc",
+        "vocals": "654420c4e202fbfd7fa4e7a8d2d1afebeebd7f1508cc4e810ee2ee9c770c3e39",
+        "other": "57b7c8abe4cfe83f1740c0a076a3b137a4249e4b3b8446a371261dfea9bf4157"
+      },
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 1904.762,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 3809.524,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 5714.286,
+          "label": "Outro"
+        }
+      ],
+      "beatgrid": [
+        0,
+        476.19,
+        952.381,
+        1428.571,
+        1904.762,
+        2380.952,
+        2857.143,
+        3333.333,
+        3809.524,
+        4285.714,
+        4761.905,
+        5238.095,
+        5714.286,
+        6190.476,
+        6666.667,
+        7142.857,
+        7619.048,
+        8095.238
+      ],
+      "key": {
+        "root": "D",
+        "mode": "minor",
+        "camelot": "7A"
+      },
+      "loudnessLufs": -17.826,
+      "bpm": 126,
+      "bpmVerified": true,
+      "durationSec": 8.169,
+      "phraseBars": 4,
+      "analysisVersion": "dj4-2026.12-v1",
+      "timedRunEligible": true
+    },
+    {
+      "entryId": "set-3",
+      "position": 2,
+      "trackId": "trk_354d440b3ea41dbe",
+      "display": {
+        "title": "Golden Hour Loop",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "sourceSha256": "20aab4205edcbbf0ddcb163356c31b04d3efd66ea918a65ad287f7b7f8337879",
+      "stems": {
+        "drums": "ab40331971594103178667839cdd61f16f74dc4868480aaa75841e3fb96cc0a3",
+        "bass": "1bda85f19d1739e6fe74ee6570c2a8bd8f3b747ab874d1e72c6964b2a3a9484f",
+        "vocals": "cfd9cfc9bd261a85aa78a0ab37a2e75ffcf0831717498be804b79dce518abd36",
+        "other": "32232a0da59c2c2d569e25a627407cfbef1242da4ed657e6a0a5fbf1525cf3ff"
+      },
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 2000,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 4000,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 6000,
+          "label": "Outro"
+        }
+      ],
+      "beatgrid": [
+        0,
+        500,
+        1000,
+        1500,
+        2000,
+        2500,
+        3000,
+        3500,
+        4000,
+        4500,
+        5000,
+        5500,
+        6000,
+        6500,
+        7000,
+        7500,
+        8000,
+        8500
+      ],
+      "key": {
+        "root": "C",
+        "mode": "major",
+        "camelot": "8B"
+      },
+      "loudnessLufs": -17.037,
+      "bpm": 120,
+      "bpmVerified": true,
+      "durationSec": 8.55,
+      "phraseBars": 4,
+      "analysisVersion": "dj4-2026.12-v1",
+      "timedRunEligible": true
+    },
+    {
+      "entryId": "set-4",
+      "position": 3,
+      "trackId": "trk_6387bd825f9c0231",
+      "display": {
+        "title": "Tidal Ember",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "sourceSha256": "2b475dca79be0fadde80245ab40b6043a5f2e40de6d6ace7eae76d3e6453bb71",
+      "stems": {
+        "drums": "ebe04e5de06ca930911bc8cf44878512db3c542e264c0f96073f9c62240bad76",
+        "bass": "7a482f4fb37b8309b2b7117aec790f24c10b65ab36bad9a60d3dfee498daf954",
+        "vocals": "ccf932e08e8ed1f2df633cdb36b6a04f4e51ec14eec8058c5cb1a6365ebc5b68",
+        "other": "1a6bf3468328dfc6aeb3b39838998df3932c7ac746b5b738bf459b2068882db6"
+      },
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 1875,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 3750,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 5625,
+          "label": "Outro"
+        }
+      ],
+      "beatgrid": [
+        0,
+        468.75,
+        937.5,
+        1406.25,
+        1875,
+        2343.75,
+        2812.5,
+        3281.25,
+        3750,
+        4218.75,
+        4687.5,
+        5156.25,
+        5625,
+        6093.75,
+        6562.5,
+        7031.25,
+        7500,
+        7968.75
+      ],
+      "key": {
+        "root": "F",
+        "mode": "minor",
+        "camelot": "4A"
+      },
+      "loudnessLufs": -17.902,
+      "bpm": 128,
+      "bpmVerified": true,
+      "durationSec": 8.05,
+      "phraseBars": 4,
+      "analysisVersion": "dj4-2026.12-v1",
+      "timedRunEligible": true
+    },
+    {
+      "entryId": "reprise-first",
+      "position": 4,
+      "trackId": "trk_fd53f75d4739174d",
+      "display": {
+        "title": "Aurora Drive",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "sourceSha256": "1a3277b5901df9e7da3424de211fdd333928264276915740d1c13acd7dacdfa8",
+      "stems": {
+        "drums": "a04846f68054a3587e71e671119c7d8ff032ac629008eba205336a527831533f",
+        "bass": "f6db37924954c472ab77bfdc6510447b7bcf6ac58389fa8227e3eff12cb3cb71",
+        "vocals": "00f9192883ff2867d55cba53b25addd0fd54995db839e2c8a0a6e8f0f9c14490",
+        "other": "6d854c97ca332563b6d39ce6a2296ffe57abeab79183a169e6eeb52e8cf2015b"
+      },
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 1967.213,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 3934.426,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 5901.639,
+          "label": "Outro"
+        }
+      ],
+      "beatgrid": [
+        0,
+        491.803,
+        983.607,
+        1475.41,
+        1967.213,
+        2459.016,
+        2950.82,
+        3442.623,
+        3934.426,
+        4426.23,
+        4918.033,
+        5409.836,
+        5901.639,
+        6393.443,
+        6885.246,
+        7377.049,
+        7868.852,
+        8360.656
+      ],
+      "key": {
+        "root": "A",
+        "mode": "minor",
+        "camelot": "8A"
+      },
+      "loudnessLufs": -17.505,
+      "bpm": 122,
+      "bpmVerified": true,
+      "durationSec": 8.419,
+      "phraseBars": 4,
+      "analysisVersion": "dj4-2026.12-v1",
+      "timedRunEligible": true
+    }
+  ],
+  "assets": [
+    {
+      "trackId": "trk_fd53f75d4739174d",
+      "kind": "source",
+      "file": "audio/01-aurora-drive/source.wav",
+      "sha256": "1a3277b5901df9e7da3424de211fdd333928264276915740d1c13acd7dacdfa8",
+      "bytes": 1485128
+    },
+    {
+      "trackId": "trk_fd53f75d4739174d",
+      "kind": "drums",
+      "file": "audio/01-aurora-drive/stems/drums.wav",
+      "sha256": "a04846f68054a3587e71e671119c7d8ff032ac629008eba205336a527831533f",
+      "bytes": 1485128
+    },
+    {
+      "trackId": "trk_fd53f75d4739174d",
+      "kind": "bass",
+      "file": "audio/01-aurora-drive/stems/bass.wav",
+      "sha256": "f6db37924954c472ab77bfdc6510447b7bcf6ac58389fa8227e3eff12cb3cb71",
+      "bytes": 1485128
+    },
+    {
+      "trackId": "trk_fd53f75d4739174d",
+      "kind": "vocals",
+      "file": "audio/01-aurora-drive/stems/vocals.wav",
+      "sha256": "00f9192883ff2867d55cba53b25addd0fd54995db839e2c8a0a6e8f0f9c14490",
+      "bytes": 1485128
+    },
+    {
+      "trackId": "trk_fd53f75d4739174d",
+      "kind": "other",
+      "file": "audio/01-aurora-drive/stems/other.wav",
+      "sha256": "6d854c97ca332563b6d39ce6a2296ffe57abeab79183a169e6eeb52e8cf2015b",
+      "bytes": 1485128
+    },
+    {
+      "trackId": "trk_89ad371dbc743c05",
+      "kind": "source",
+      "file": "audio/02-basalt-pulse/source.wav",
+      "sha256": "c8bac4692fbf5c1d16591082e12a65552e5938df7807279ef39362644ebd196e",
+      "bytes": 1441064
+    },
+    {
+      "trackId": "trk_89ad371dbc743c05",
+      "kind": "drums",
+      "file": "audio/02-basalt-pulse/stems/drums.wav",
+      "sha256": "7c4a5a9a7895cd4d510ec4d235a5ec39cfd1628b005ecfd6b887063f64722f2e",
+      "bytes": 1441064
+    },
+    {
+      "trackId": "trk_89ad371dbc743c05",
+      "kind": "bass",
+      "file": "audio/02-basalt-pulse/stems/bass.wav",
+      "sha256": "ca08e647a8448beb82993b72b2ad12a81a83bb062711216a04f26b4a499bf1fc",
+      "bytes": 1441064
+    },
+    {
+      "trackId": "trk_89ad371dbc743c05",
+      "kind": "vocals",
+      "file": "audio/02-basalt-pulse/stems/vocals.wav",
+      "sha256": "654420c4e202fbfd7fa4e7a8d2d1afebeebd7f1508cc4e810ee2ee9c770c3e39",
+      "bytes": 1441064
+    },
+    {
+      "trackId": "trk_89ad371dbc743c05",
+      "kind": "other",
+      "file": "audio/02-basalt-pulse/stems/other.wav",
+      "sha256": "57b7c8abe4cfe83f1740c0a076a3b137a4249e4b3b8446a371261dfea9bf4157",
+      "bytes": 1441064
+    },
+    {
+      "trackId": "trk_354d440b3ea41dbe",
+      "kind": "source",
+      "file": "audio/03-golden-hour-loop/source.wav",
+      "sha256": "20aab4205edcbbf0ddcb163356c31b04d3efd66ea918a65ad287f7b7f8337879",
+      "bytes": 1508264
+    },
+    {
+      "trackId": "trk_354d440b3ea41dbe",
+      "kind": "drums",
+      "file": "audio/03-golden-hour-loop/stems/drums.wav",
+      "sha256": "ab40331971594103178667839cdd61f16f74dc4868480aaa75841e3fb96cc0a3",
+      "bytes": 1508264
+    },
+    {
+      "trackId": "trk_354d440b3ea41dbe",
+      "kind": "bass",
+      "file": "audio/03-golden-hour-loop/stems/bass.wav",
+      "sha256": "1bda85f19d1739e6fe74ee6570c2a8bd8f3b747ab874d1e72c6964b2a3a9484f",
+      "bytes": 1508264
+    },
+    {
+      "trackId": "trk_354d440b3ea41dbe",
+      "kind": "vocals",
+      "file": "audio/03-golden-hour-loop/stems/vocals.wav",
+      "sha256": "cfd9cfc9bd261a85aa78a0ab37a2e75ffcf0831717498be804b79dce518abd36",
+      "bytes": 1508264
+    },
+    {
+      "trackId": "trk_354d440b3ea41dbe",
+      "kind": "other",
+      "file": "audio/03-golden-hour-loop/stems/other.wav",
+      "sha256": "32232a0da59c2c2d569e25a627407cfbef1242da4ed657e6a0a5fbf1525cf3ff",
+      "bytes": 1508264
+    },
+    {
+      "trackId": "trk_6387bd825f9c0231",
+      "kind": "source",
+      "file": "audio/04-tidal-ember/source.wav",
+      "sha256": "2b475dca79be0fadde80245ab40b6043a5f2e40de6d6ace7eae76d3e6453bb71",
+      "bytes": 1420064
+    },
+    {
+      "trackId": "trk_6387bd825f9c0231",
+      "kind": "drums",
+      "file": "audio/04-tidal-ember/stems/drums.wav",
+      "sha256": "ebe04e5de06ca930911bc8cf44878512db3c542e264c0f96073f9c62240bad76",
+      "bytes": 1420064
+    },
+    {
+      "trackId": "trk_6387bd825f9c0231",
+      "kind": "bass",
+      "file": "audio/04-tidal-ember/stems/bass.wav",
+      "sha256": "7a482f4fb37b8309b2b7117aec790f24c10b65ab36bad9a60d3dfee498daf954",
+      "bytes": 1420064
+    },
+    {
+      "trackId": "trk_6387bd825f9c0231",
+      "kind": "vocals",
+      "file": "audio/04-tidal-ember/stems/vocals.wav",
+      "sha256": "ccf932e08e8ed1f2df633cdb36b6a04f4e51ec14eec8058c5cb1a6365ebc5b68",
+      "bytes": 1420064
+    },
+    {
+      "trackId": "trk_6387bd825f9c0231",
+      "kind": "other",
+      "file": "audio/04-tidal-ember/stems/other.wav",
+      "sha256": "1a6bf3468328dfc6aeb3b39838998df3932c7ac746b5b738bf459b2068882db6",
+      "bytes": 1420064
+    }
+  ],
+  "frozenAt": "2026-12-27T00:00:00.000Z",
+  "manifestSha256": "d4f1bfa6f95ac0bd6cff56884de721ee8f0e29943e0a0142b17e30399e81e85b"
+}

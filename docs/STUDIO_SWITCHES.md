@@ -74,6 +74,70 @@ Los tokens nunca van en archivos, URLs, logs ni chats.
 | `AWS_EXECUTION_ENV` | Marca un runtime de AWS. | Esa marca no cuenta; sin ninguna marca de este grupo (ni `NODE_ENV=production`) el entorno no se trata como serverless. | `codex/antigravity-hosted-pairing:src/lib/studio/hosted/nextRoute.ts:82` |
 | `CF_PAGES` | Marca el runtime de Cloudflare Pages. | Esa marca no cuenta; sin ninguna marca de este grupo (ni `NODE_ENV=production`) el entorno no se trata como serverless. | `codex/antigravity-hosted-pairing:src/lib/studio/hosted/nextRoute.ts:84` |
 
+---
+
+## F. Contrato v1.4, puentes de cliente y championship (corte 2026-12-27)
+
+Base verificada: `ee2f609` (DS-W2) + integración Gate 2 (`6e3fee9`, `ca151a9`). Las secciones A–E siguen siendo válidas para el servidor alojado; esta sección añade lo que trajo Wave 2. Regla: **verificado** = ejecutado en este checkout con la evidencia citada; **no probado** = sin ejecución citada (nunca se presenta como soportado).
+
+### F.1 Variables de entorno
+
+| Variable | Dónde | Para qué sirve | Estado / evidencia |
+| --- | --- | --- | --- |
+| `STUDIO_HOSTED_BASE_URL` | máquina del IDE | URL base por defecto de `mcp-server.mjs` / `live-cli.mjs` si no se pasa `--base-url` | Existente. La paridad y las recetas pasan `--base-url` explícito (verificado); el uso de la variable por defecto **no probado en W2**. |
+| `STUDIO_LIVE_BRIDGE_PORT` | máquina del IDE | Puerto por defecto del puente local si no se pasa `--port` | Existente. `--port` explícito verificado en la paridad; la variable **no probada en W2**. |
+| `STUDIO_HOSTED_SESSION`, `STUDIO_HOSTED_TOKEN` | solo tests / cliente REST legacy | Inyección de emparejamiento para el servidor simulado REST. El **modo proxy MCP** (`mcp-server.mjs` contra un `/mcp` real) no las usa. Nunca en archivos ni argumentos. | Existentes (`mcp-server` 16/16, `http-client`). Sin secretos en ejemplos ni docs. |
+| `AETHER_CHAMPIONSHIP_R2_KEY` | servidor / operador | Clave **base64 de 32 bytes** para el sobre AES-256-GCM de la Ronda 2; sustituye a la clave de desarrollo. | **Verificado** en `test_dj4_deepseek_w2.ts`: `loadServerKey({ env })` devuelve `source: "env:AETHER_CHAMPIONSHIP_R2_KEY"`, la clave coincide, y una clave corta se rechaza. |
+| `AETHER_CHAMPIONSHIP_R2_KEY_FILE` | servidor / operador | Ruta a un fichero JSON `{ "keyBase64": "…" }` con la clave de R2. | Implementado en `loadServerKey`; el fichero por defecto `tools/live-dj-bench/server-held/championship-r2-key.json` está verificado. El override a otro fichero **no probado** en W2. |
+| `AETHER_CHAMPIONSHIP_TOOL_NAMES` | operador / runner | JSON con la lista de herramientas para el `toolSetHash` del manifiesto de championship. | Implementado (`parseToolNamesEnv` en `run.mjs`); `createRunManifest` con `toolNames` está verificado, pero la lectura de la variable **no probada** en W2. Alternativa verificada: `--tool-names a,b,c`. |
+| `AETHER_BENCH_AUTOAPPROVE` | runner local | Auto-aprobar el emparejamiento **solo en loopback** (guardrail existente; se rechaza en destinos no-loopback). | Sin cambios en W2; cubierto por `test_live_dj_bench.ts`. |
+| `AETHER_QA_BROWSER` | runner | Navegador para el runner. | Sin cambios en W2. |
+| `BENCH_REVEAL_FILE`, `BENCH_REVEAL_BAR`, `BENCH_CHAMPIONSHIP_ROUND`, `BENCH_MANIFEST_FILE` | runner → agente | Las exporta `run.mjs` en modo `championship-v1`: ruta de `surprises.revealed.json` (que no existe antes de la barra de revelación), barra de revelación, ronda y ruta de `manifest.json`. | Implementadas; la construcción de extras (`resolveChampionshipExtras`) está probada. La ejecución real navegador+agente **no probada** en W2. |
+
+### F.2 Flags de cliente y de herramientas (verificados)
+
+| Comando / flag | Uso | Estado / evidencia |
+| --- | --- | --- |
+| `mcp-server.mjs --base-url <url>` | Puente stdio; si `<url>` expone `/api/studio/v1/mcp`, entra en **modo proxy MCP** (32 herramientas); si es un mock REST antiguo, usa el cliente REST de siempre. | **Verificado**: paridad W2 (HTTP MCP ↔ stdio ↔ CLI), `mcp-server` 16/16. |
+| `live-cli.mjs serve-remote <url> --port <p>` + `call --tool <nombre> --args/--args-file` | Puente local y llamada genérica a cualquiera de las 32 herramientas. | **Verificado**: paridad W2. |
+| `live-cli hud`, `crate`, `preview`, `deck`, `bundle`, `cue-replace`, `cue-cancel`, `take-control` | Azúcares de las 7 herramientas v1.4 + recuperación. | **Verificado**: paridad W2 (HTTP MCP real ⇄ stdio `mcp-server.mjs` ⇄ CLI) para `hud` (con lead time 875 ms / `nextSafeBar` 6), `deck`, `bundle`, `preview`, `cue-replace`, `cue-cancel` y `take-control go_back`; `crate` se compara HTTP vs CLI; `hosted_take_control` se prueba además por MCP en el test 16 (scope `control`, idempotencia, ack→`applied`). |
+| `live-cli timeline --log <take-log.json> [--json]` | `SegmentedLatencyBreakdown` en ms y barras + rechazos, reintentos, recuperación e intervenciones; ausente = `missing`, nunca 0. Acepta el formato real `PerformanceTimeline.toJSON()` (`{events,intents}`), `{takeId,timeline}` (también anidado en `snapshot`/`log`/`takeLog`/`start`/`archive`) y el genérico `{events}`/`{requests}`. Un log sin timeline falla con `timeline: no timeline events found in the log…` en vez de imprimir un informe vacío. | **Verificado**: tests 13 y 14 de W2 (fixtures genéricos + 7/8 + `requests` anidado + log real creado con `PerformanceTimeline`: barras por `bar`/`beat`, reintento por `cmd_received` repetido, intents, recuperación, `missingObservation` → `null`; wrapper plano y anidado `{snapshot:{timeline}}`; take log sin timeline → salida ≠ 0 con mensaje claro). |
+| `blind-pack.mjs --runs … --out … --seed … --judges … --round … --target-lufs … --tolerance …` | Pack ciego a −14.0 LUFS ±0.2, anonimizado, mapa separado. | **Verificado**: test 9 de W2 (ffmpeg real; originales intactos; rechazo de rondas mezcladas). |
+| `championship-rank.mjs --evidence … --out … --md …` | Ranking adaptativo 70/30, 50/50, 40/60 + títulos + HELD + no comparable. | **Verificado**: función (test 10 de W2) y CLI (test 17 de W2: `--evidence/--out/--md/--automated-only`, el resultado CLI es igual a la biblioteca, `--md` = stdout, no comparable → exit 2, sin `--evidence` → exit 64). |
+| `recompute-audit.mjs --evidence … --out … [--fail-on-disputes] [--fail-on-incomplete]` | Auditoría determinista; códigos de salida 0/1; evidencia ilegible 2. | **Verificado**: test 11 de W2 (CLI real, ambos flags). |
+| `run.mjs` (championship): `--entrant-index --entrant-count --block --model-version --ide-version --extension-version --audio-device --sample-rate --recording-settings --prep-budget-sec --tool-names --no-reference-check --no-clean-room` | Orden rotado, manifiesto, clean-room, probes pre/post, extras, revelado R2. | Helpers puros y de fichero **verificados** (tests 8 y 4 de W2). Ejecución completa con navegador **no probada** en W2. |
+| `hosted_studio_hud`, `hosted_crate_browse`, `hosted_cue_preview`, `hosted_deck_perform`, `hosted_bundle_schedule`, `hosted_cue_replace`, `hosted_cue_cancel` | Herramientas MCP v1.4. | **Verificadas** en W2 por HTTP MCP real, stdio y CLI (ver `docs/STUDIO_CLIENT_CONTRACT.md`). |
+
+### F.3 Clave de la Ronda 2: rotar, sellar y no filtrar
+
+1. La clave de desarrollo vive en `tools/live-dj-bench/server-held/championship-r2-key.json`. Está **fuera** del clean-room (`CLEAN_ROOM_EXCLUDED_FILES`) y nunca debe copiarse a un pack de jueces ni a un workspace de entrante.
+2. Para un evento real: exportar `AETHER_CHAMPIONSHIP_R2_KEY` (base64 de 32 bytes) o `AETHER_CHAMPIONSHIP_R2_KEY_FILE`, rotar por evento y volver a sellar:
+   ```powershell
+   node tools/live-dj-bench/championship.mjs --seal --secret <plaintext.json> --out bench/live-dj/tasks/championship-r2-surprises.sealed.json --aad "championship-r2-live-challenge:live_challenge:25"
+   ```
+   Copiar el `envelopeSha256` nuevo a `bench/live-dj/tasks/championship-r2-live-challenge.json` (`surprises.envelopeSha256`). El plaintext **no** se commitea.
+3. `championship-r2-key.json` y el sobre sellado se añadieron en `ee2f609`. Si falta la clave, `openTaskSurprises` falla en cerrado con «No server-held R2 key…».
+4. `--open --task bench/live-dj/tasks/championship-r2-live-challenge.json` verifica el descifrado sin escribir el plaintext a disco.
+
+### F.4 Volver atrás / desactivar
+
+- **Quitar el contrato v1.4 de un cliente:** usar el commit anterior (`5b4c515` o `70909dd`) o simplemente no llamar a las 7 herramientas nuevas; el contrato es aditivo (ninguna herramienta v1.0–v1.3 cambió de nombre, scope ni forma).
+- **Desactivar championship:** usar tareas `protocol-v1` / `arena-v2` (sin `rubric: "championship-v1"`). `run.mjs` solo activa clean-room, manifiesto, probes y revelado cuando `task.rubric === "championship-v1"`.
+- **Quitar el puente MCP proxy:** `--base-url` apuntando a un servidor sin `/mcp` hace que `mcp-server.mjs` use el cliente REST antiguo; no hay flag que desactive el proxy contra un servidor real.
+- **Clave R2:** no hay interruptor de «off»; si se retira la clave, la ronda 2 falla en cerrado (no se revela nada).
+
+### F.5 Evidencia reproducible
+
+```powershell
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 25/25 (W1 8 + W2 17; 24/24 at DS-CH2 acceptance)
+npx tsx --test --test-force-exit test_studio_hosted_mcp.ts                        # 7/7 (32 herramientas)
+npx tsx --test --test-force-exit test_studio_hosted_v12.ts                        # 14/14
+node --test "tools/studio-hosted/tests/*.test.mjs"                                # 104: 99 pass, 5 skipped, 0 fail
+npx tsc --noEmit                                                                  # 0 errores
+```
+
+No probado en esta pasada: apps IDE reales, ejecución real de navegador de las tareas de championship y motores Demucs/generativos reales. La UI de Performer en navegador real para `hosted_take_control` no se ejecutó (sí probado por HTTP MCP y CLI `take-control`), y los flags de `championship-rank.mjs` por CLI ya están probados (test 17 de W2).
+
 ## Volver atrás
 
 ### 1. Apagar el control remoto alojado

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "keyId": "championship-r2-dev-key-1",
+  "keyBase64": "66AuxOaf9FVkRpmj0zfQ+3JwB8SsAqEg3EK0XQrejwo=",
+  "createdAt": "2026-12-27T00:00:00.000Z",
+  "note": "SERVER-HELD benchmark key for the sealed R2 surprises envelope. For a live event override with AETHER_CHAMPIONSHIP_R2_KEY / AETHER_CHAMPIONSHIP_R2_KEY_FILE and rotate per event. Never copy this file (tools/live-dj-bench/server-held/) into an entrant clean-room workspace; buildCleanRoomPlan / CLEAN_ROOM_EXCLUDED_FILES exclude it."
+}

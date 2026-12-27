@@ -1,0 +1,281 @@
+{
+  "crateId": "season1-cc0",
+  "title": "Season 1 CC0 Crate — verified offline 4-stem loops",
+  "license": {
+    "id": "CC0-1.0",
+    "name": "Creative Commons Zero 1.0 Universal",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  "createdAt": "2026-12-27T00:00:00Z",
+  "note": "Every source and stem is synthesized deterministically by prepare-crate.py --demo and dedicated to the public domain under CC0-1.0. No third-party audio or model weights are included. Generated with the deterministic STFT frequency-crossover fallback (Demucs is used only when installed locally).",
+  "tracks": [
+    {
+      "title": "Aurora Drive",
+      "artist": "StrudelAI CC0 Lab",
+      "bars": 4,
+      "seed": 1101,
+      "declaredBpm": 122,
+      "key": {
+        "root": "A",
+        "mode": "minor"
+      },
+      "progression": [
+        0,
+        5,
+        3,
+        4
+      ],
+      "bassPattern": [
+        0,
+        0,
+        7,
+        12
+      ],
+      "overrides": {
+        "key": {
+          "root": "A",
+          "mode": "minor",
+          "camelot": "8A"
+        }
+      },
+      "leadPattern": [
+        4,
+        6,
+        7,
+        6,
+        4,
+        2,
+        0,
+        2
+      ],
+      "tags": [
+        "deep-house",
+        "loopable"
+      ],
+      "accent": 1.0,
+      "cues": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "label": "Outro"
+        }
+      ]
+    },
+    {
+      "title": "Basalt Pulse",
+      "artist": "StrudelAI CC0 Lab",
+      "bars": 4,
+      "seed": 2202,
+      "declaredBpm": 126,
+      "key": {
+        "root": "D",
+        "mode": "minor"
+      },
+      "progression": [
+        0,
+        5,
+        2,
+        6
+      ],
+      "bassPattern": [
+        0,
+        0,
+        7,
+        12
+      ],
+      "overrides": {
+        "key": {
+          "root": "D",
+          "mode": "minor",
+          "camelot": "7A"
+        }
+      },
+      "leadPattern": [
+        7,
+        6,
+        4,
+        2,
+        4,
+        6,
+        7,
+        4
+      ],
+      "tags": [
+        "techno",
+        "loopable"
+      ],
+      "accent": 1.05,
+      "cues": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "label": "Outro"
+        }
+      ]
+    },
+    {
+      "title": "Golden Hour Loop",
+      "artist": "StrudelAI CC0 Lab",
+      "bars": 4,
+      "seed": 3303,
+      "declaredBpm": 120,
+      "key": {
+        "root": "C",
+        "mode": "major"
+      },
+      "progression": [
+        0,
+        4,
+        5,
+        3
+      ],
+      "bassPattern": [
+        0,
+        7,
+        0,
+        12
+      ],
+      "overrides": {
+        "key": {
+          "root": "C",
+          "mode": "major",
+          "camelot": "8B"
+        }
+      },
+      "leadPattern": [
+        4,
+        4,
+        6,
+        7,
+        4,
+        2,
+        0,
+        2
+      ],
+      "tags": [
+        "sunset-house",
+        "loopable"
+      ],
+      "accent": 0.95,
+      "cues": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "label": "Outro"
+        }
+      ]
+    },
+    {
+      "title": "Tidal Ember",
+      "artist": "StrudelAI CC0 Lab",
+      "bars": 4,
+      "seed": 4404,
+      "declaredBpm": 128,
+      "key": {
+        "root": "F",
+        "mode": "minor"
+      },
+      "progression": [
+        0,
+        6,
+        5,
+        3
+      ],
+      "bassPattern": [
+        0,
+        0,
+        7,
+        10
+      ],
+      "overrides": {
+        "key": {
+          "root": "F",
+          "mode": "minor",
+          "camelot": "4A"
+        }
+      },
+      "leadPattern": [
+        6,
+        7,
+        6,
+        4,
+        2,
+        4,
+        6,
+        7
+      ],
+      "tags": [
+        "peak-time",
+        "loopable"
+      ],
+      "accent": 1.1,
+      "cues": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "label": "Outro"
+        }
+      ]
+    }
+  ]
+}

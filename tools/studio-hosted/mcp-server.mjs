@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { StudioHostedError, StudioHostedHttpClient } from './http-client.mjs';
 import {
+    API_PREFIX,
     DJ_ACTIONS,
     DJ_DECKS,
     LANES,
@@ -531,20 +532,73 @@ async function main() {
     const reply = (id, result) => write({ jsonrpc: '2.0', id, result });
     const replyError = (id, code, message) => write({ jsonrpc: '2.0', id, error: { code, message } });
 
-    createInterface({ input: process.stdin, terminal: false }).on('line', (line) => {
-        const trimmed = line.trim();
-        if (!trimmed) return;
-        let message;
+    // ── MCP v1.4 (DS-W2): remote MCP proxy mode ────────────────────────────────────────────
+    // When the hosted server exposes /api/studio/v1/mcp (the real server), the stdio bridge
+    // proxies JSON-RPC to that endpoint so EVERY tool (hosted_studio_hud, hosted_crate_browse,
+    // hosted_deck_perform, hosted_cue_preview, hosted_bundle_schedule, hosted_cue_replace/cancel,
+    // plus all v1 tools) behaves identically to a direct HTTP MCP client. The MCP session id stays
+    // in this process's memory and is never printed or written to disk. If the endpoint is not
+    // available (legacy mock server / REST-only fixture), the original REST client mode below is
+    // used unchanged.
+    const rawOrigin = baseUrl.trim().replace(/\/+$/, '');
+    const serverOrigin = rawOrigin.endsWith(API_PREFIX) ? rawOrigin.slice(0, -API_PREFIX.length) : rawOrigin;
+    const mcpEndpoint = `${serverOrigin}${API_PREFIX}/mcp`;
+    let remoteSessionId = null;
+    let remoteEnabled = false;
+    let remoteInitResult = null;
+    let remoteRpcId = 900000;
+    const DEFAULT_INIT_PARAMS = {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'strudel-studio-hosted-stdio', version: '1.4.0' },
+    };
+    const remotePost = async (method, params, withId) => {
+        const headers = { 'content-type': 'application/json' };
+        if (remoteSessionId) headers['mcp-session-id'] = remoteSessionId;
+        const response = await fetch(mcpEndpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ jsonrpc: '2.0', ...(withId ? { id: `stdio-proxy-${remoteRpcId++}` } : {}), method, ...(params !== undefined ? { params } : {}) }),
+            cache: 'no-store',
+            redirect: 'error',
+            signal: AbortSignal.timeout(30_000),
+        });
+        const sid = response.headers.get('mcp-session-id');
+        if (sid) remoteSessionId = sid;
+        let json = null;
+        try { json = JSON.parse(await response.text()); } catch { /* not JSON */ }
+        return { status: response.status, ok: response.ok, json };
+    };
+    const tryRemoteMode = async (initParams) => {
         try {
-            message = JSON.parse(trimmed);
-        } catch {
-            return replyError(null, -32700, 'Invalid JSON.');
+            const result = await remotePost('initialize', initParams ?? DEFAULT_INIT_PARAMS, true);
+            if (result.ok && result.json?.result && remoteSessionId) {
+                remoteEnabled = true;
+                remoteInitResult = result.json.result;
+                return true;
+            }
+        } catch { /* fall through to REST mode */ }
+        remoteSessionId = null;
+        remoteEnabled = false;
+        return false;
+    };
+    const forwardToRemote = async (message, allowRetry = true) => {
+        try {
+            const { status, json } = await remotePost(message.method, message.params, true);
+            if (status === 404 && allowRetry) {
+                remoteSessionId = null;
+                if (await tryRemoteMode(DEFAULT_INIT_PARAMS)) return await forwardToRemote(message, false);
+            }
+            if (json?.error) return replyError(message.id, json.error.code ?? -32603, json.error.message ?? 'Remote MCP error.');
+            if (json?.result !== undefined) return reply(message.id, json.result);
+            return replyError(message.id, -32603, `Remote MCP HTTP ${status} returned no JSON-RPC result.`);
+        } catch (error) {
+            return replyError(message.id, -32603, error?.message ?? 'Remote MCP request failed.');
         }
-        if (!message || typeof message !== 'object' || typeof message.method !== 'string') {
-            return message?.id != null ? replyError(message.id, -32600, 'Invalid request.') : undefined;
-        }
-        // Notifications carry no id and never get a reply.
-        if (message.id == null) return undefined;
+    };
+    const PROXY_METHODS = new Set(['ping', 'resources/list', 'resources/read', 'prompts/list', 'prompts/get', 'tools/list', 'tools/call']);
+
+    const handleLocalMessage = (message) => {
         switch (message.method) {
             case 'initialize':
                 return reply(message.id, {
@@ -618,9 +672,36 @@ async function main() {
             default:
                 return replyError(message.id, -32601, `Method not found: ${message.method}`);
         }
+    };
+
+    createInterface({ input: process.stdin, terminal: false }).on('line', (line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        let message;
+        try {
+            message = JSON.parse(trimmed);
+        } catch {
+            return replyError(null, -32700, 'Invalid JSON.');
+        }
+        if (!message || typeof message !== 'object' || typeof message.method !== 'string') {
+            return message?.id != null ? replyError(message.id, -32600, 'Invalid request.') : undefined;
+        }
+        // Notifications carry no id and never get a reply.
+        if (message.id == null) {
+            if (remoteEnabled) void remotePost(message.method, message.params, false).catch(() => {});
+            return undefined;
+        }
+        void (async () => {
+            if (message.method === 'initialize') {
+                if (await tryRemoteMode(message.params)) return reply(message.id, remoteInitResult);
+                return handleLocalMessage(message);
+            }
+            if (remoteEnabled && PROXY_METHODS.has(message.method)) return await forwardToRemote(message);
+            return handleLocalMessage(message);
+        })();
+        return undefined;
     }).on('close', () => process.exit(0));
 }
-
 main().catch((error) => {
     process.stderr.write(`${error?.message ?? 'strudel-studio-hosted MCP failed to start.'}\n`);
     process.exit(2);

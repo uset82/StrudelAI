@@ -410,9 +410,9 @@ test('a set knows which tracks its scores have',()=>{
     assert.deepEqual(scoreStems('s("bd*4")'),[]);
 });
 
-test('only the way back reports the bar where it landed',()=>{
+test('all take_control actions report command updates for startup/applied tracking (DJ4.07)',()=>{
     const command=(action:string)=>hostedTakeControlCommandSchema.parse({type:'take_control',action});
-    assert.deepEqual(TAKE_CONTROLS.map(action=>expectsCommandUpdate(command(action))),[false,false,false,true]);
+    assert.deepEqual(TAKE_CONTROLS.map(action=>expectsCommandUpdate(command(action))),[true,true,true,true]);
     assert.ok(!hostedTakeControlCommandSchema.safeParse({type:'take_control',action:'panic'}).success);
 });
 

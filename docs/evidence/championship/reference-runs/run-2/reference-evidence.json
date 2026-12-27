@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 1,
+  "task": "CH0.02",
+  "profileId": "championship-reference-v1",
+  "profileHash": "590b5d4678b21294b7f5c26305637babfb246c567383d58dfabb5aa341e17ae3",
+  "runIndex": 2,
+  "mode": "offline-deterministic",
+  "status": "completed",
+  "liveAudioMeasured": false,
+  "recordedAt": "2026-12-27T18:10:33.392Z",
+  "pinned": {
+    "profileId": "championship-reference-v1",
+    "profileVersion": 1,
+    "taskId": "sunrise-64",
+    "bpm": 128,
+    "meter": "4/4",
+    "agent": "reference",
+    "device": {
+      "audioDevice": "default-output",
+      "audioDeviceMeasured": false,
+      "outputChannels": 2
+    },
+    "sampleRateHz": 48000,
+    "browser": {
+      "name": "msedge",
+      "version": "159.0.4402.78",
+      "viewport": "1440x900",
+      "headless": true,
+      "mutedAudioOutput": true
+    },
+    "recording": {
+      "format": "wav-pcm-s16le-stereo",
+      "sampleRateHz": 48000,
+      "maxSeconds": 120,
+      "maxBytes": 25165824,
+      "tailSeconds": 1,
+      "video": "1280x720-h264-aac-disabled"
+    },
+    "tolerances": {
+      "cueTimeMs": 50,
+      "peakDbfs": 0.5,
+      "integratedLufs": 1,
+      "appliedOnBarDelta": 0
+    },
+    "timelineEvents": [
+      "pairing",
+      "audio_unlock",
+      "sample_readiness",
+      "first_audible_bar",
+      "command_receipt",
+      "execution",
+      "audible_change",
+      "restored_control"
+    ],
+    "assets": {
+      "taskFile": "D:/Proyectos/StrudelAI-main/StrudelAI-main/bench/live-dj/tasks/sunrise-64.json",
+      "taskSha256": "176b70a6a32f26cab2fbed43fac77c31ef24f8075eda4a143cb5cc8bfb69c6aa",
+      "crateFile": "D:/Proyectos/StrudelAI-main/StrudelAI-main/bench/live-dj/crates/season1-cc0/crate.json",
+      "crateFileSha256": "79e3b29063529a78b242298119e3a75be21e2aae3f059ebee1f113c7b1a5a907",
+      "crateManifestSha256": "7dcafd034b5dcd3be2e4719aada3abb0d2c269536f4728a7661dc7bf6ed73507",
+      "crateId": "season1-cc0",
+      "analysisVersion": "dj4-2026.12-v1"
+    },
+    "buildRevision": "79c14dec9edd1bfe4ec4ad016541b72b5e99cf2a"
+  },
+  "overrides": {},
+  "barDurationMs": 1875,
+  "durationMs": 120000,
+  "cueGrid": [
+    {
+      "id": "cue-01-bass-in",
+      "bar": 5,
+      "kind": "ramp",
+      "expectedAtMs": 7500
+    },
+    {
+      "id": "cue-02-hats-open",
+      "bar": 9,
+      "kind": "score",
+      "expectedAtMs": 15000
+    },
+    {
+      "id": "cue-03-groove",
+      "bar": 17,
+      "kind": "score",
+      "expectedAtMs": 30000
+    },
+    {
+      "id": "cue-04-melody-lift",
+      "bar": 21,
+      "kind": "ramp",
+      "expectedAtMs": 37500
+    },
+    {
+      "id": "cue-05-build",
+      "bar": 25,
+      "kind": "score",
+      "expectedAtMs": 45000
+    },
+    {
+      "id": "cue-06-bass-pull",
+      "bar": 29,
+      "kind": "ramp",
+      "expectedAtMs": 52500
+    },
+    {
+      "id": "cue-07-drop",
+      "bar": 33,
+      "kind": "score",
+      "expectedAtMs": 60000
+    },
+    {
+      "id": "cue-08-bass-back",
+      "bar": 33,
+      "kind": "ramp",
+      "expectedAtMs": 60000
+    },
+    {
+      "id": "cue-09-breakdown",
+      "bar": 49,
+      "kind": "score",
+      "expectedAtMs": 90000
+    },
+    {
+      "id": "cue-10-outro-fade",
+      "bar": 57,
+      "kind": "ramp",
+      "expectedAtMs": 105000
+    }
+  ],
+  "timeline": {
+    "pairing": {
+      "status": "missing_observation",
+      "atMs": null,
+      "note": "Not measured in this run; null is never reported as 0."
+    },
+    "audio_unlock": {
+      "status": "missing_observation",
+      "atMs": null,
+      "note": "Not measured in this run; null is never reported as 0."
+    },
+    "sample_readiness": {
+      "status": "missing_observation",
+      "atMs": null,
+      "note": "Not measured in this run; null is never reported as 0."
+    },
+    "first_audible_bar": {
+      "status": "missing_observation",
+      "atMs": null,
+      "note": "Not measured in this run; null is never reported as 0."
+    },
+    "command_receipt": {
+      "status": "missing_observation",
+      "atMs": null,
+      "note": "Not measured in this run; null is never reported as 0."
+    },
+    "execution": {
+      "status": "missing_observation",
+      "atMs": null,
+      "note": "Not measured in this run; null is never reported as 0."
+    },
+    "audible_change": {
+      "status": "missing_observation",
+      "atMs": null,
+      "note": "Not measured in this run; null is never reported as 0."
+    },
+    "restored_control": {
+      "status": "missing_observation",
+      "atMs": null,
+      "note": "Not measured in this run; null is never reported as 0."
+    }
+  },
+  "metrics": {
+    "plannedCues": 10,
+    "appliedOnBar": null,
+    "passed": null,
+    "peakDbfs": null,
+    "integratedLufs": null,
+    "dropouts": null,
+    "maxLateMs": null,
+    "meanLateMs": null,
+    "interventions": null
+  },
+  "rawEvidenceFiles": [],
+  "note": "Deterministic reference grid from frozen task + pinned environment. No browser or audio device was exercised; all live audio/timing values are missing_observation.",
+  "evidenceDigest": "a2c71987f27f5e669787bcb0f1c6e4595063ead5fba640903d4bdda0721e2c5d"
+}

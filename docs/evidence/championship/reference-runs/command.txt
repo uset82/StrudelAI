@@ -1,0 +1,1 @@
+node tools/live-dj-bench/reference-run.mjs --mode=offline --repeat=2

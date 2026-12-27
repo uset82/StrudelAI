@@ -59,6 +59,7 @@ venv/
 # Generated audio files
 *.wav
 !/public/studio-sounds/rock-v1/*.wav
+!/bench/live-dj/crates/**/*.wav
 *.mp3
 generated_samples/
 training_data/strudel_prompt_code/bad_generations.log.jsonl
@@ -80,3 +81,13 @@ NEWCHANGES/**/StrudelAI_Hunyuan_Under150MB.glb
 
 # Made from the exact voice packages in package-lock.json by tools/prepare-voice-dsp.mjs.
 /public/worklets/voice/vendor/
+
+# Local team file & mailbox (TheDelegator)
+/agents.manifest.json
+/.delegator/
+/claims/
+/.codebuddy/
+/.agents/hooks.json
+/.agents/mcp_config.json
+/opencode.json
+/.opencode/

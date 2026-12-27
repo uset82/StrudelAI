@@ -158,6 +158,360 @@ function isHttpUrl(value) {
     return typeof value === 'string' && /^https?:\/\//i.test(value.trim());
 }
 
+function parseScalar(raw) {
+    if (raw === undefined) return undefined;
+    if (raw === 'true') return true;
+    if (raw === 'false') return false;
+    if (String(raw).trim() !== '' && Number.isFinite(Number(raw))) return Number(raw);
+    return raw;
+}
+
+// ── Championship timeline (CH0.04 / CH2.12) ─────────────────────────────────────────────────
+// Reads a saved take log and reports the four latency buckets from a new request to a verified
+// audible response, plus unmeasured time, rejected actions, retries, recovery time and user
+// interventions. Missing observations are null / "missing", never 0.
+//
+// Log format (schemaVersion 1, flexible):
+//   { "bpm": 120, "meter": "4/4", "events": [
+//       { "kind": "request_created", "requestId": "req-1", "atMs": 0 },
+//       { "kind": "model_start", "requestId": "req-1", "atMs": 50 },
+//       { "kind": "model_end", "requestId": "req-1", "atMs": 650 },
+//       { "kind": "command_receipt", "requestId": "req-1", "atMs": 800 },
+//       { "kind": "audible_change", "requestId": "req-1", "atMs": 1400 },
+//       { "kind": "audible_verified", "requestId": "req-1", "atMs": 1500 },
+//       { "kind": "rejected", "requestId": "req-bad", "atMs": 900, "reason": "late" },
+//       { "kind": "disconnect", "atMs": 3000 }, { "kind": "reconnect", "atMs": 3600 },
+//       { "kind": "control_restored", "atMs": 3800 }, { "kind": "user_intervention", "atMs": 3900 }
+//     ] }
+// `requests: [{ requestId, events: [...], modelThinkMs? }]` is accepted too.
+
+const TIMELINE_BUCKETS = Object.freeze([
+    ['modelThinkMs', 'model thinking'],
+    ['ideTransportMs', 'IDE / transport'],
+    ['engineScheduleDelayMs', 'engine scheduling'],
+    ['audibleVerifyMs', 'audible verification'],
+    ['unmeasuredMs', 'unmeasured'],
+]);
+// Frozen milestones from src/lib/dj/dj4Contracts.ts (PERFORMANCE_TIMELINE_MILESTONES). A log in
+// that shape (PerformanceTimeline.toJSON(): { events: [{ milestone, atMs, bar, beat, meter, bpm,
+// requestId, deltaMs, deltaBars, missingObservation }], intents: PerformerIntentNote[] }) is read
+// directly, as well as the generic { events: [{ kind, atMs }] } / { requests: [...] } forms.
+const PERFORMANCE_MILESTONES = Object.freeze([
+    'pairing',
+    'audio_unlock',
+    'sample_ready',
+    'bar_1',
+    'cmd_received',
+    'cmd_scheduled',
+    'cmd_armed',
+    'cmd_applied',
+    'audible_verified',
+    'control_disconnected',
+    'control_restored',
+    'revoked',
+]);
+const TIMELINE_EVENT_ALIASES = Object.freeze({
+    request_start: ['request_created', 'request_start', 'request_submitted', 'command_requested'],
+    model_start: ['model_start', 'model_thinking_start', 'thinking_start'],
+    model_end: ['model_end', 'model_thinking_end', 'model_response', 'thinking_end'],
+    receipt: ['command_receipt', 'receipt', 'command_pending', 'command_accepted', 'cmd_received'],
+    delivered: ['command_delivered', 'delivered'],
+    scheduled: ['command_scheduled', 'scheduled', 'cmd_scheduled'],
+    armed: ['command_armed', 'armed', 'cmd_armed'],
+    audible: ['audible_change', 'audible', 'change_audible', 'cmd_applied'],
+    verified: ['audible_verified', 'verified', 'verification'],
+    rejected: ['rejected', 'command_rejected', 'action_rejected'],
+    retry: ['retry', 'command_retry'],
+    disconnect: ['disconnect', 'disconnected', 'controller_disconnected', 'control_disconnected'],
+    reconnect: ['reconnect', 'reconnected'],
+    recovered: ['control_restored', 'recovered', 'recovery_complete'],
+    intervention: ['user_intervention', 'intervention', 'musician_override'],
+});
+const TIMELINE_EVENT_LOOKUP = new Map();
+for (const [canonical, aliases] of Object.entries(TIMELINE_EVENT_ALIASES)) {
+    for (const alias of aliases) TIMELINE_EVENT_LOOKUP.set(alias, canonical);
+}
+
+function timelineQuarters(meter = '4/4') {
+    const match = /^(\d{1,2})\/(4|8|16)$/.exec(String(meter));
+    return match ? (Number(match[1]) * 4) / Number(match[2]) : 4;
+}
+
+function timelineRound(value, digits = 2) {
+    const factor = 10 ** digits;
+    return Math.round((Number(value) + Number.EPSILON) * factor) / factor;
+}
+
+function timelineAtMs(event) {
+    if (typeof event?.atMs === 'number' && Number.isFinite(event.atMs)) return event.atMs;
+    if (typeof event?.t === 'number' && Number.isFinite(event.t)) return event.t;
+    return null;
+}
+
+// Bar position (fractional, 1-based) from a musical observation; null when not observed.
+function timelinePosition(event, defaultMeter) {
+    if (!event || typeof event.bar !== 'number' || !Number.isFinite(event.bar)) return null;
+    const quarters = timelineQuarters(event.meter ?? defaultMeter);
+    const beat = typeof event.beat === 'number' && Number.isFinite(event.beat) ? event.beat : 1;
+    return event.bar + (beat - 1) / quarters;
+}
+
+function timelineBarsBetween(from, to, defaultMeter) {
+    const a = timelinePosition(from, defaultMeter);
+    const b = timelinePosition(to, defaultMeter);
+    if (a === null || b === null) return null;
+    return timelineRound(b - a, 3);
+}
+
+function timelineDiff(from, to) {
+    if (!from || !to || from.atMs === null || to.atMs === null) return null;
+    // PerformanceTimeline marks an unmeasured hop explicitly; never turn it into 0.
+    if (to.missingObservation === true) return null;
+    return timelineRound(to.atMs - from.atMs, 2);
+}
+
+function timelineSource(log, depth = 0) {
+    if (!log || typeof log !== 'object' || depth > 4) return log;
+    // Generic form: { events: [{ kind, atMs }] } (optionally with { requests }).
+    if (Array.isArray(log.events)) return log;
+    for (const key of ['timeline', 'performanceTimeline', 'performance']) {
+        const candidate = log[key];
+        if (candidate && typeof candidate === 'object' && Array.isArray(candidate.events)) return candidate;
+    }
+    // A take archive or handoff file may wrap the take log: { snapshot }, { log }, { takeLog },
+    // { take }, { start } or { archive }. Follow those containers to find the timeline.
+    for (const key of ['log', 'snapshot', 'takeLog', 'take', 'start', 'archive']) {
+        const nested = log[key];
+        if (!nested || typeof nested !== 'object' || Array.isArray(nested)) continue;
+        const found = timelineSource(nested, depth + 1);
+        if (found && Array.isArray(found.events)) return found;
+    }
+    return log;
+}
+
+function computeTimelineReport(log) {
+    const source = timelineSource(log);
+    const rawEvents = [];
+    const push = (event, requestIdDefault = null) => {
+        if (!event || typeof event !== 'object') return;
+        const rawKind = String(event.kind ?? event.milestone ?? event.type ?? '').toLowerCase();
+        rawEvents.push({
+            ...event,
+            index: rawEvents.length,
+            requestId: event.requestId ?? requestIdDefault ?? undefined,
+            rawKind,
+            canonical: TIMELINE_EVENT_LOOKUP.get(rawKind) ?? rawKind,
+            atMs: timelineAtMs(event),
+        });
+    };
+    const requestList = Array.isArray(source?.requests) ? source.requests : Array.isArray(log?.requests) ? log.requests : [];
+    if (!Array.isArray(source?.events) && !Array.isArray(source?.requests)) {
+        throw new Error(
+            'timeline: no timeline events found in the log. Pass PerformanceTimeline.toJSON() ({ events, intents }), ' +
+                'a take-log wrapper ({ takeId, timeline } or { snapshot: { timeline } }), or { events: [{ kind, atMs }] }. ' +
+                'A take log captured without timeline instrumentation has nothing to measure.',
+        );
+    }
+    for (const event of Array.isArray(source?.events) ? source.events : []) push(event);
+    for (const request of requestList) {
+        for (const event of Array.isArray(request?.events) ? request.events : []) push(event, request?.requestId ?? null);
+    }
+    rawEvents.sort((a, b) => (a.atMs ?? Number.POSITIVE_INFINITY) - (b.atMs ?? Number.POSITIVE_INFINITY) || a.index - b.index);
+
+    // Real PerformanceTimeline events carry bpm/meter per event; fall back to the first observation.
+    const firstTempo = rawEvents.find((event) => typeof event.bpm === 'number' && Number.isFinite(event.bpm)) ?? null;
+    const firstMeter = rawEvents.find((event) => typeof event.meter === 'string') ?? null;
+    const bpm = Number(log?.bpm ?? source?.bpm ?? firstTempo?.bpm ?? 120);
+    const meter = log?.meter ?? source?.meter ?? firstMeter?.meter ?? '4/4';
+    const barDurationMs = timelineRound((60_000 / bpm) * timelineQuarters(meter), 2);
+
+    const groups = new Map();
+    for (const event of rawEvents) {
+        const key = event.requestId !== undefined ? String(event.requestId) : '__timeline__';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(event);
+    }
+    // A per-request explicit modelThinkMs is still evidence; use it only if model start/end are missing.
+    const explicitModelThink = new Map();
+    for (const request of requestList) {
+        if (request && typeof request.modelThinkMs === 'number' && Number.isFinite(request.modelThinkMs)) {
+            explicitModelThink.set(String(request.requestId ?? '__timeline__'), request.modelThinkMs);
+        }
+    }
+    const bucketBars = (fromEvent, toEvent, ms) => {
+        if (ms === null) return null;
+        const bars = timelineBarsBetween(fromEvent, toEvent, meter);
+        return bars !== null ? bars : timelineRound(ms / barDurationMs, 3);
+    };
+
+    const requestReports = [];
+    for (const [requestId, list] of groups) {
+        const first = (kind) => list.find((event) => event.canonical === kind && event.atMs !== null) ?? null;
+        const requestStart = first('request_start');
+        const modelStart = first('model_start');
+        const modelEnd = first('model_end');
+        const receipt = first('receipt');
+        const audible = first('audible');
+        const verified = first('verified');
+        let modelThinkMs = timelineDiff(modelStart, modelEnd);
+        if (modelThinkMs === null && explicitModelThink.has(requestId)) modelThinkMs = timelineRound(explicitModelThink.get(requestId), 2);
+        const ideTransportMs = timelineDiff(modelEnd, receipt);
+        const engineScheduleDelayMs = timelineDiff(receipt, audible);
+        const audibleVerifyMs = timelineDiff(audible, verified);
+        const startEvent = requestStart ?? modelStart ?? receipt;
+        const totalMs = timelineDiff(startEvent, verified);
+        const known = [modelThinkMs, ideTransportMs, engineScheduleDelayMs, audibleVerifyMs];
+        const unmeasuredMs = totalMs !== null && known.every((value) => value !== null) ? timelineRound(totalMs - known.reduce((sum, value) => sum + value, 0), 2) : null;
+        const segmentedLatency = { modelThinkMs, ideTransportMs, engineScheduleDelayMs, audibleVerifyMs, unmeasuredMs };
+        const bucketEndpoints = {
+            modelThinkMs: [modelStart, modelEnd],
+            ideTransportMs: [modelEnd, receipt],
+            engineScheduleDelayMs: [receipt, audible],
+            audibleVerifyMs: [audible, verified],
+        };
+        const buckets = TIMELINE_BUCKETS.map(([key, label]) => {
+            const ms = segmentedLatency[key];
+            const endpoints = bucketEndpoints[key];
+            const bars = endpoints ? bucketBars(endpoints[0], endpoints[1], ms) : ms !== null ? timelineRound(ms / barDurationMs, 3) : null;
+            return { key, label, ms, bars, missing: ms === null };
+        });
+        // Retries: explicit retry events, or (PerformanceTimeline) repeated cmd_received for one request.
+        const explicitRetries = list.filter((event) => event.canonical === 'retry').length;
+        const receiptRepeats = list.filter((event) => event.canonical === 'receipt' && event.requestId !== undefined).length;
+        const retries = explicitRetries > 0 ? explicitRetries : Math.max(0, receiptRepeats - 1);
+        const rejected = list.filter((event) => event.canonical === 'rejected');
+        const totalBars = totalMs === null ? null : timelineBarsBetween(startEvent, verified, meter) ?? timelineRound(totalMs / barDurationMs, 3);
+        requestReports.push({
+            requestId: requestId === '__timeline__' ? null : requestId,
+            totalMs,
+            totalBars,
+            barDurationMs,
+            buckets,
+            segmentedLatency,
+            missingBuckets: buckets.filter((bucket) => bucket.missing).map((bucket) => bucket.key),
+            rejectedActions: rejected.map((event) => ({ atMs: event.atMs, reason: event.reason ?? null, requestId: event.requestId ?? null })),
+            retries,
+            interventions: list.filter((event) => event.canonical === 'intervention').length,
+            firstAudibleAtMs: audible?.atMs ?? null,
+            verifiedAtMs: verified?.atMs ?? null,
+            missingObservationEvents: list.filter((event) => event.missingObservation === true).map((event) => ({ rawKind: event.rawKind, atMs: event.atMs, bar: event.bar ?? null })),
+        });
+    }
+    // Recovery is a global property of the take: disconnected -> control restored (or reconnected -> restored).
+    const disconnect = rawEvents.find((event) => event.canonical === 'disconnect' && event.atMs !== null) ?? null;
+    const reconnect = rawEvents.find((event) => event.canonical === 'reconnect' && event.atMs !== null) ?? null;
+    const recovered = rawEvents.find((event) => event.canonical === 'recovered' && event.atMs !== null) ?? null;
+    const recoveryMs = disconnect && recovered
+        ? timelineRound(recovered.atMs - disconnect.atMs, 2)
+        : reconnect && recovered
+          ? timelineRound(recovered.atMs - reconnect.atMs, 2)
+          : null;
+    const rejectedActions = rawEvents
+        .filter((event) => event.canonical === 'rejected')
+        .map((event) => ({ atMs: event.atMs, reason: event.reason ?? null, requestId: event.requestId ?? null }));
+
+    // Performer intents (PerformerIntentNote[] from PerformanceTimeline.toJSON() or the log).
+    const rawIntents = Array.isArray(source?.intents) ? source.intents : Array.isArray(log?.intents) ? log.intents : [];
+    const intents = rawIntents
+        .filter((intent) => intent && typeof intent === 'object')
+        .map((intent) => ({
+            id: intent.id ?? null,
+            intendedBar: intent.intendedBar ?? null,
+            beat: intent.beat ?? null,
+            action: intent.action ?? null,
+            status: intent.status ?? 'unknown',
+            reason: intent.reason ?? null,
+            relatedRequestId: intent.relatedRequestId ?? null,
+        }));
+    const intentCounts = {
+        total: intents.length,
+        executed: intents.filter((intent) => intent.status === 'executed').length,
+        postponed: intents.filter((intent) => intent.status === 'postponed').length,
+        abandoned: intents.filter((intent) => intent.status === 'abandoned').length,
+    };
+
+    // Real milestones and explicitly missing observations.
+    const milestoneEvents = rawEvents
+        .filter((event) => PERFORMANCE_MILESTONES.includes(event.rawKind))
+        .map((event) => ({
+            id: event.id ?? null,
+            milestone: event.rawKind,
+            atMs: event.atMs,
+            bar: event.bar ?? null,
+            beat: event.beat ?? null,
+            requestId: event.requestId ?? null,
+            deltaMs: event.deltaMs ?? null,
+            deltaBars: event.deltaBars ?? null,
+            missingObservation: event.missingObservation === true,
+        }));
+    const presentMilestones = new Set(milestoneEvents.map((event) => event.milestone));
+    const missingMilestones = milestoneEvents.length > 0 ? PERFORMANCE_MILESTONES.filter((milestone) => !presentMilestones.has(milestone)) : [];
+    const missingObservationEvents = rawEvents
+        .filter((event) => event.missingObservation === true)
+        .map((event) => ({ rawKind: event.rawKind, atMs: event.atMs, bar: event.bar ?? null, requestId: event.requestId ?? null }));
+    // Retries across the take.
+    const explicitRetryCount = rawEvents.filter((event) => event.canonical === 'retry').length;
+    const receiptCounts = new Map();
+    for (const event of rawEvents) {
+        if (event.canonical === 'receipt' && event.requestId !== undefined) {
+            const key = String(event.requestId);
+            receiptCounts.set(key, (receiptCounts.get(key) ?? 0) + 1);
+        }
+    }
+    const retriesFromReceipts = [...receiptCounts.values()].reduce((sum, count) => sum + Math.max(0, count - 1), 0);
+    const retryCount = explicitRetryCount > 0 ? explicitRetryCount : retriesFromReceipts;
+    const primary = requestReports.find((request) => request.verifiedAtMs !== null) ?? requestReports[0] ?? null;
+    return {
+        schemaVersion: 1,
+        kind: 'championship-timeline-v1',
+        format: milestoneEvents.length > 0 || intents.length > 0 ? 'performance-timeline' : 'generic',
+        bpm,
+        meter,
+        barDurationMs,
+        requests: requestReports,
+        segmentedLatency: primary?.segmentedLatency ?? { modelThinkMs: null, ideTransportMs: null, engineScheduleDelayMs: null, audibleVerifyMs: null, unmeasuredMs: null },
+        missingBuckets: primary?.missingBuckets ?? TIMELINE_BUCKETS.map(([key]) => key),
+        rejectedActions,
+        retryCount,
+        interventions: rawEvents.filter((event) => event.canonical === 'intervention').length,
+        intents,
+        intentCounts,
+        rejectedIntentCount: intentCounts.postponed + intentCounts.abandoned,
+        milestones: milestoneEvents,
+        missingMilestones,
+        missingObservations: missingObservationEvents.length,
+        missingObservationEvents,
+        recovery: { disconnectAtMs: disconnect?.atMs ?? null, reconnectAtMs: reconnect?.atMs ?? null, recoveredAtMs: recovered?.atMs ?? null, recoveryMs, missing: recoveryMs === null },
+    };
+}
+
+function renderTimelineText(report) {
+    const formatNote = report.format === 'performance-timeline' ? ' (PerformanceTimeline format)' : '';
+    const lines = [`Championship timeline — ${report.requests.length} request(s), ${report.bpm} BPM, ${report.meter}, bar ${report.barDurationMs} ms${formatNote}`];
+    for (const request of report.requests) {
+        lines.push('', `Request ${request.requestId ?? '(unscoped)'}: total ${request.totalMs === null ? 'missing' : `${request.totalMs} ms (${request.totalBars} bars)`}`);
+        for (const bucket of request.buckets) {
+            lines.push(`  ${bucket.label.padEnd(22)} ${bucket.ms === null ? 'missing' : `${bucket.ms} ms`}${bucket.bars === null ? '' : ` (${bucket.bars} bars)`}`);
+        }
+        if (request.rejectedActions.length > 0) lines.push(`  rejected actions: ${request.rejectedActions.map((action) => action.reason ?? 'unknown').join(', ')}`);
+        if (request.retries > 0) lines.push(`  retries: ${request.retries}`);
+        if (request.missingObservationEvents.length > 0) lines.push(`  unmeasured hops: ${request.missingObservationEvents.map((event) => event.rawKind).join(', ')} (missing, not 0)`);
+    }
+    lines.push('', `Rejected actions: ${report.rejectedActions.length}${report.rejectedActions.length ? ` (${report.rejectedActions.map((action) => `${action.requestId ?? '?'}:${action.reason ?? 'unknown'}`).join(', ')})` : ''}`);
+    lines.push(`Retries: ${report.retryCount}`);
+    lines.push(`Recovery time: ${report.recovery.missing ? 'missing (no disconnect/recovered observations)' : `${report.recovery.recoveryMs} ms`}`);
+    lines.push(`User interventions: ${report.interventions}`);
+    if (report.intents.length > 0) {
+        lines.push(`Performer intents: ${report.intentCounts.total} (executed ${report.intentCounts.executed}, postponed ${report.intentCounts.postponed}, abandoned ${report.intentCounts.abandoned})`);
+        const notExecuted = report.intents.filter((intent) => intent.status !== 'executed');
+        if (notExecuted.length > 0) lines.push(`  ${notExecuted.map((intent) => `${intent.action ?? 'move'}@bar${intent.intendedBar ?? '?'}:${intent.status}${intent.reason ? `(${intent.reason})` : ''}`).join('; ')}`);
+    }
+    if (report.missingObservations > 0) lines.push(`Missing observations: ${report.missingObservations} (shown as missing, never 0)`);
+    if (report.missingMilestones.length > 0) lines.push(`Missing milestones: ${report.missingMilestones.join(', ')}`);
+    if (report.missingBuckets.length > 0) lines.push(`Unmeasured / missing buckets: ${report.missingBuckets.join(', ')}`);
+    return lines.join('\n');
+}
+
 async function main() {
     const { values, positionals } = parseArgs({
         options: {
@@ -193,6 +547,24 @@ async function main() {
             macro: { type: 'string' },
             source: { type: 'string' },
             'source-file': { type: 'string' },
+            'intended-move-note': { type: 'string' },
+            'postponed-reason': { type: 'string' },
+            'beat-phase': { type: 'string' },
+            'idempotency-key': { type: 'string' },
+            deck: { type: 'string' },
+            'track-id': { type: 'string' },
+            band: { type: 'string' },
+            value: { type: 'string' },
+            stem: { type: 'string' },
+            'stem-action': { type: 'string' },
+            style: { type: 'string' },
+            'position-sec': { type: 'string' },
+            'duration-ms': { type: 'string' },
+            gain: { type: 'string' },
+            'grant-id': { type: 'string' },
+            limit: { type: 'string' },
+            log: { type: 'string' },
+            json: { type: 'boolean' },
         },
         allowPositionals: true,
         strict: false,
@@ -405,6 +777,144 @@ async function main() {
         process.exit(out.ok ? 0 : 1);
     }
 
+    // ── MCP v1.4 (DS-W2) commands ──────────────────────────────────────────────────────────
+    if (cmd === 'hud') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const args = {
+            ...rawArgs,
+            ...(values['intended-move-note'] ? { intendedMoveNote: values['intended-move-note'] } : {}),
+            ...(values['postponed-reason'] ? { postponedReason: values['postponed-reason'] } : {}),
+            ...(values['beat-phase'] !== undefined ? { beatPhase: Number(values['beat-phase']) } : {}),
+        };
+        const out = await bridgeCall(port, 'hosted_studio_hud', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'crate') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const args = {
+            ...rawArgs,
+            ...(values['grant-id'] ? { grantId: values['grant-id'] } : {}),
+            ...(values.limit ? { limit: Number(values.limit) } : {}),
+        };
+        const out = await bridgeCall(port, 'hosted_crate_browse', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'preview') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const args = {
+            ...rawArgs,
+            ...(values.deck || positionals[1] ? { deck: values.deck || positionals[1] } : {}),
+            ...(values.action || positionals[2] ? { action: values.action || positionals[2] } : {}),
+            ...(values['track-id'] ? { trackId: values['track-id'] } : {}),
+            ...(values['position-sec'] !== undefined ? { positionSec: Number(values['position-sec']) } : {}),
+            ...(values['duration-ms'] !== undefined ? { durationMs: Number(values['duration-ms']) } : {}),
+            ...(values.stem ? { stem: values.stem } : {}),
+            ...(values.gain !== undefined ? { gain: Number(values.gain) } : {}),
+        };
+        if (!args.deck || !args.action) {
+            throw new Error('preview requires --deck A|B and --action load|play|cue|stop [--track-id <trk_…>] [--position-sec <n>] [--duration-ms <=8000] [--stem <id|all>] [--gain <0..1.5>]');
+        }
+        const out = await bridgeCall(port, 'hosted_cue_preview', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'deck') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const args = {
+            ...rawArgs,
+            ...(values.action || positionals[1] ? { action: values.action || positionals[1] } : {}),
+            ...(values.deck ? { deck: values.deck } : {}),
+            ...(values['track-id'] || values.track ? { trackId: values['track-id'] || values.track } : {}),
+            ...(values['idempotency-key'] ? { idempotencyKey: values['idempotency-key'] } : {}),
+            ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
+            ...(values.bar ? { targetBar: Number(values.bar) } : {}),
+            ...(values.beat ? { beat: Number(values.beat) } : {}),
+            ...(values.band ? { band: values.band } : {}),
+            ...(values.value !== undefined ? { value: parseScalar(values.value) } : {}),
+            ...(values.stem ? { stem: values.stem } : {}),
+            ...(values['stem-action'] ? { stemAction: values['stem-action'] } : {}),
+            ...(values.bars ? { bars: Number(values.bars) } : {}),
+            ...(values.style ? { style: values.style } : {}),
+            ...(values.label ? { label: values.label } : {}),
+            ...(values['position-sec'] !== undefined ? { positionSec: Number(values['position-sec']) } : {}),
+            ...(values['beat-phase'] !== undefined ? { beatPhase: Number(values['beat-phase']) } : {}),
+        };
+        if (!args.action) {
+            throw new Error('deck requires --action <load|play|pause|cue|beatmatch|eq|filter|loop|stem|transition|stop|key_lock|mode|fader> [--deck A|B] ...');
+        }
+        const out = await bridgeCall(port, 'hosted_deck_perform', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'bundle') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const args = {
+            ...rawArgs,
+            ...(values['idempotency-key'] ? { idempotencyKey: values['idempotency-key'] } : {}),
+            ...(values.bar ? { targetBar: Number(values.bar) } : {}),
+            ...(values.beat ? { beat: Number(values.beat) } : {}),
+            ...(values.label ? { label: values.label } : {}),
+        };
+        if (!args.idempotencyKey || args.targetBar === undefined) {
+            throw new Error('bundle requires --idempotency-key <key> --bar <n> and --args/--args-file with deckOps/stemOps/transition/codeEdits/mixerOps');
+        }
+        const out = await bridgeCall(port, 'hosted_bundle_schedule', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'cue-replace') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const source = values['source-file'] ? (await readFile(values['source-file'], 'utf8')).trim() : values.source;
+        const args = {
+            ...rawArgs,
+            ...(values['request-id'] || positionals[1] ? { requestId: values['request-id'] || positionals[1] } : {}),
+            ...(values['idempotency-key'] ? { idempotencyKey: values['idempotency-key'] } : {}),
+            ...(values.bar ? { targetBar: Number(values.bar) } : {}),
+            ...(values.beat ? { beat: Number(values.beat) } : {}),
+            ...(values.label ? { label: values.label } : {}),
+            ...(source !== undefined ? { source: source.trim() } : {}),
+            ...(values.macro ? { macro: values.macro } : {}),
+            ...(values['beat-phase'] !== undefined ? { beatPhase: Number(values['beat-phase']) } : {}),
+        };
+        if (!args.requestId || (args.source === undefined && !args.edits && !args.operations && !args.ramps && !args.macro)) {
+            throw new Error('cue-replace requires --request-id <queued cue> and a replacement move (--source/--source-file/--macro or --args/--args-file with edits/operations/ramps)');
+        }
+        const out = await bridgeCall(port, 'hosted_cue_replace', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'cue-cancel') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const args = {
+            ...rawArgs,
+            ...(values['request-id'] || positionals[1] ? { requestId: values['request-id'] || positionals[1] } : {}),
+            ...(values['idempotency-key'] ? { idempotencyKey: values['idempotency-key'] } : {}),
+            ...(values['beat-phase'] !== undefined ? { beatPhase: Number(values['beat-phase']) } : {}),
+        };
+        if (!args.requestId) throw new Error('cue-cancel requires --request-id <queued cue> [--idempotency-key <key>] [--beat-phase <0..1>]');
+        const out = await bridgeCall(port, 'hosted_cue_cancel', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    // CH0.04 / CH2.12 — timeline report from a saved take log (ms + bars, missing never 0).
+    if (cmd === 'timeline') {
+        const logPath = values.log || (positionals[1] && !isHttpUrl(positionals[1]) ? positionals[1] : undefined);
+        if (!logPath) throw new Error('timeline requires --log <take-log.json> [--json] (or pass the log path as the argument)');
+        const log = JSON.parse(await readFile(logPath, 'utf8'));
+        const report = computeTimelineReport(log);
+        process.stdout.write(values.json ? `${JSON.stringify(report, null, 2)}\n` : `${renderTimelineText(report)}\n`);
+        return;
+    }
+
     if (cmd === 'help') {
         process.stdout.write(
             'StrudelAI Live DJ CLI (`npm run studio:live -- <command>` or `node tools/studio-hosted/live-cli.mjs <command>`)\n' +
@@ -424,6 +934,14 @@ async function main() {
             '  batch-perform (--args <moves.json> | --args-file <path>)\n' +
             '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--beat <1-8.75>] [--for-beats <n>] [--macro <id>] [--source <code>] [--bpm <n>] [--bpm-bars <n>] [--rehearse|--anyway])\n' +
             '  take-control <start|stop|save_loop|go_back> [--bars <n>] [--tail-seconds <n>] [--bpm <n>] [--check-take]\n' +
+            '  hud [--intended-move-note <text>] [--postponed-reason <text>] [--beat-phase 0..1]   (MCP v1.4 hosted_studio_hud)\n' +
+            '  crate [--grant-id <id>] [--limit 1..32]   (MCP v1.4 hosted_crate_browse)\n' +
+            '  preview --deck A|B --action load|play|cue|stop [--track-id <trk_…>] [--position-sec <n>] [--duration-ms <=8000] [--stem <id|all>] [--gain <0..1.5>]\n' +
+            '  deck --action <load|play|pause|cue|beatmatch|eq|filter|loop|stem|transition|stop|key_lock|mode|fader> [--deck A|B] [--bar <n>] [--idempotency-key <key>] ...\n' +
+            '  bundle --idempotency-key <key> --bar <n> (--args <json> | --args-file <path>)   (atomic Deck+Stem+Strudel group)\n' +
+            '  cue-replace --request-id <queued cue> [--bar <n>] (--source <code> | --source-file <path> | --macro <id> | --args <json>) [--beat-phase 0..1]\n' +
+            '  cue-cancel --request-id <queued cue> [--idempotency-key <key>] [--beat-phase 0..1]\n' +
+            '  timeline --log <take-log.json> [--json]   (latency buckets in ms + bars; missing shown as missing, never 0)\n' +
             '  shutdown [--port 3859]\n',
         );
         return;

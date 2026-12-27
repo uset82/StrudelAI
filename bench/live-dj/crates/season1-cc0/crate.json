@@ -1,0 +1,681 @@
+{
+  "schemaVersion": 1,
+  "version": 1,
+  "crateId": "season1-cc0",
+  "title": "Season 1 CC0 Crate — verified offline 4-stem loops",
+  "license": {
+    "id": "CC0-1.0",
+    "name": "Creative Commons Zero 1.0 Universal",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  "createdAt": "2026-12-27T00:00:00Z",
+  "frozenAtIso": "2026-12-27T00:00:00Z",
+  "analysisVersion": "dj4-2026.12-v1",
+  "tracks": [
+    {
+      "trackId": "trk_fd53f75d4739174d",
+      "title": "Aurora Drive",
+      "artist": "StrudelAI CC0 Lab",
+      "license": "CC0-1.0",
+      "sha256": "1a3277b5901df9e7da3424de211fdd333928264276915740d1c13acd7dacdfa8",
+      "durationSec": 8.419,
+      "bpm": 122.0,
+      "bpmVerified": true,
+      "downbeatSec": 0.0,
+      "musicalKey": "A minor",
+      "camelotKey": "8A",
+      "integratedLufs": -17.505,
+      "phraseBars": 4,
+      "cuePointsSec": [
+        0.0,
+        1.967,
+        3.934,
+        5.902
+      ],
+      "stems": {
+        "drums": {
+          "stem": "drums",
+          "sha256": "a04846f68054a3587e71e671119c7d8ff032ac629008eba205336a527831533f",
+          "assetRef": "audio/01-aurora-drive/stems/drums.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -29.464,
+          "peakDbfs": -12.846,
+          "residualDriftDb": 0.0,
+          "file": "audio/01-aurora-drive/stems/drums.wav",
+          "bytes": 1485128,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8418.844,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "bass": {
+          "stem": "bass",
+          "sha256": "f6db37924954c472ab77bfdc6510447b7bcf6ac58389fa8227e3eff12cb3cb71",
+          "assetRef": "audio/01-aurora-drive/stems/bass.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -22.525,
+          "peakDbfs": -5.156,
+          "residualDriftDb": 0.0,
+          "file": "audio/01-aurora-drive/stems/bass.wav",
+          "bytes": 1485128,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8418.844,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "vocals": {
+          "stem": "vocals",
+          "sha256": "00f9192883ff2867d55cba53b25addd0fd54995db839e2c8a0a6e8f0f9c14490",
+          "assetRef": "audio/01-aurora-drive/stems/vocals.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -25.302,
+          "peakDbfs": -16.163,
+          "residualDriftDb": 0.0,
+          "file": "audio/01-aurora-drive/stems/vocals.wav",
+          "bytes": 1485128,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8418.844,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "other": {
+          "stem": "other",
+          "sha256": "6d854c97ca332563b6d39ce6a2296ffe57abeab79183a169e6eeb52e8cf2015b",
+          "assetRef": "audio/01-aurora-drive/stems/other.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -27.228,
+          "peakDbfs": -11.252,
+          "residualDriftDb": 0.0,
+          "file": "audio/01-aurora-drive/stems/other.wav",
+          "bytes": 1485128,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8418.844,
+          "engine": "synthetic-crossover-fallback-v1"
+        }
+      },
+      "display": {
+        "title": "Aurora Drive",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "licenseRef": {
+        "id": "CC0-1.0",
+        "name": "Creative Commons Zero 1.0 Universal",
+        "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "source": {
+        "file": "audio/01-aurora-drive/source.wav",
+        "sha256": "1a3277b5901df9e7da3424de211fdd333928264276915740d1c13acd7dacdfa8",
+        "bytes": 1485128,
+        "sampleRate": 44100,
+        "channels": 2,
+        "durationMs": 8418.844,
+        "engine": "source"
+      },
+      "downbeatMs": 0.0,
+      "beatgrid": [
+        0.0,
+        491.803,
+        983.607,
+        1475.41,
+        1967.213,
+        2459.016,
+        2950.82,
+        3442.623,
+        3934.426,
+        4426.23,
+        4918.033,
+        5409.836,
+        5901.639,
+        6393.443,
+        6885.246,
+        7377.049,
+        7868.852,
+        8360.656
+      ],
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0.0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 1967.213,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 3934.426,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 5901.639,
+          "label": "Outro"
+        }
+      ],
+      "key": {
+        "root": "A",
+        "mode": "minor",
+        "camelot": "8A"
+      },
+      "loudnessLufs": -17.505,
+      "analysisVersion": "dj4-2026.12-v1",
+      "tags": [
+        "deep-house",
+        "loopable"
+      ],
+      "provenance": {
+        "origin": "cc0-synthesis",
+        "timedRunEligible": true,
+        "generator": "tools/dj-crate/prepare-crate.py --demo",
+        "engine": "synthetic-crossover-fallback-v1"
+      },
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    {
+      "trackId": "trk_89ad371dbc743c05",
+      "title": "Basalt Pulse",
+      "artist": "StrudelAI CC0 Lab",
+      "license": "CC0-1.0",
+      "sha256": "c8bac4692fbf5c1d16591082e12a65552e5938df7807279ef39362644ebd196e",
+      "durationSec": 8.169,
+      "bpm": 126.0,
+      "bpmVerified": true,
+      "downbeatSec": 0.0,
+      "musicalKey": "D minor",
+      "camelotKey": "7A",
+      "integratedLufs": -17.826,
+      "phraseBars": 4,
+      "cuePointsSec": [
+        0.0,
+        1.905,
+        3.81,
+        5.714
+      ],
+      "stems": {
+        "drums": {
+          "stem": "drums",
+          "sha256": "7c4a5a9a7895cd4d510ec4d235a5ec39cfd1628b005ecfd6b887063f64722f2e",
+          "assetRef": "audio/02-basalt-pulse/stems/drums.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -30.512,
+          "peakDbfs": -13.636,
+          "residualDriftDb": 0.0,
+          "file": "audio/02-basalt-pulse/stems/drums.wav",
+          "bytes": 1441064,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8169.048,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "bass": {
+          "stem": "bass",
+          "sha256": "ca08e647a8448beb82993b72b2ad12a81a83bb062711216a04f26b4a499bf1fc",
+          "assetRef": "audio/02-basalt-pulse/stems/bass.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -22.384,
+          "peakDbfs": -4.478,
+          "residualDriftDb": 0.0,
+          "file": "audio/02-basalt-pulse/stems/bass.wav",
+          "bytes": 1441064,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8169.048,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "vocals": {
+          "stem": "vocals",
+          "sha256": "654420c4e202fbfd7fa4e7a8d2d1afebeebd7f1508cc4e810ee2ee9c770c3e39",
+          "assetRef": "audio/02-basalt-pulse/stems/vocals.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -26.139,
+          "peakDbfs": -16.193,
+          "residualDriftDb": 0.0,
+          "file": "audio/02-basalt-pulse/stems/vocals.wav",
+          "bytes": 1441064,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8169.048,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "other": {
+          "stem": "other",
+          "sha256": "57b7c8abe4cfe83f1740c0a076a3b137a4249e4b3b8446a371261dfea9bf4157",
+          "assetRef": "audio/02-basalt-pulse/stems/other.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -27.544,
+          "peakDbfs": -11.167,
+          "residualDriftDb": 0.0,
+          "file": "audio/02-basalt-pulse/stems/other.wav",
+          "bytes": 1441064,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8169.048,
+          "engine": "synthetic-crossover-fallback-v1"
+        }
+      },
+      "display": {
+        "title": "Basalt Pulse",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "licenseRef": {
+        "id": "CC0-1.0",
+        "name": "Creative Commons Zero 1.0 Universal",
+        "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "source": {
+        "file": "audio/02-basalt-pulse/source.wav",
+        "sha256": "c8bac4692fbf5c1d16591082e12a65552e5938df7807279ef39362644ebd196e",
+        "bytes": 1441064,
+        "sampleRate": 44100,
+        "channels": 2,
+        "durationMs": 8169.048,
+        "engine": "source"
+      },
+      "downbeatMs": 0.0,
+      "beatgrid": [
+        0.0,
+        476.19,
+        952.381,
+        1428.571,
+        1904.762,
+        2380.952,
+        2857.143,
+        3333.333,
+        3809.524,
+        4285.714,
+        4761.905,
+        5238.095,
+        5714.286,
+        6190.476,
+        6666.667,
+        7142.857,
+        7619.048,
+        8095.238
+      ],
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0.0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 1904.762,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 3809.524,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 5714.286,
+          "label": "Outro"
+        }
+      ],
+      "key": {
+        "root": "D",
+        "mode": "minor",
+        "camelot": "7A"
+      },
+      "loudnessLufs": -17.826,
+      "analysisVersion": "dj4-2026.12-v1",
+      "tags": [
+        "techno",
+        "loopable"
+      ],
+      "provenance": {
+        "origin": "cc0-synthesis",
+        "timedRunEligible": true,
+        "generator": "tools/dj-crate/prepare-crate.py --demo",
+        "engine": "synthetic-crossover-fallback-v1"
+      },
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    {
+      "trackId": "trk_354d440b3ea41dbe",
+      "title": "Golden Hour Loop",
+      "artist": "StrudelAI CC0 Lab",
+      "license": "CC0-1.0",
+      "sha256": "20aab4205edcbbf0ddcb163356c31b04d3efd66ea918a65ad287f7b7f8337879",
+      "durationSec": 8.55,
+      "bpm": 120.0,
+      "bpmVerified": true,
+      "downbeatSec": 0.0,
+      "musicalKey": "C major",
+      "camelotKey": "8B",
+      "integratedLufs": -17.037,
+      "phraseBars": 4,
+      "cuePointsSec": [
+        0.0,
+        2.0,
+        4.0,
+        6.0
+      ],
+      "stems": {
+        "drums": {
+          "stem": "drums",
+          "sha256": "ab40331971594103178667839cdd61f16f74dc4868480aaa75841e3fb96cc0a3",
+          "assetRef": "audio/03-golden-hour-loop/stems/drums.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -29.633,
+          "peakDbfs": -11.871,
+          "residualDriftDb": 0.0,
+          "file": "audio/03-golden-hour-loop/stems/drums.wav",
+          "bytes": 1508264,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8550.0,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "bass": {
+          "stem": "bass",
+          "sha256": "1bda85f19d1739e6fe74ee6570c2a8bd8f3b747ab874d1e72c6964b2a3a9484f",
+          "assetRef": "audio/03-golden-hour-loop/stems/bass.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -21.699,
+          "peakDbfs": -3.893,
+          "residualDriftDb": 0.0,
+          "file": "audio/03-golden-hour-loop/stems/bass.wav",
+          "bytes": 1508264,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8550.0,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "vocals": {
+          "stem": "vocals",
+          "sha256": "cfd9cfc9bd261a85aa78a0ab37a2e75ffcf0831717498be804b79dce518abd36",
+          "assetRef": "audio/03-golden-hour-loop/stems/vocals.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -24.987,
+          "peakDbfs": -15.512,
+          "residualDriftDb": 0.0,
+          "file": "audio/03-golden-hour-loop/stems/vocals.wav",
+          "bytes": 1508264,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8550.0,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "other": {
+          "stem": "other",
+          "sha256": "32232a0da59c2c2d569e25a627407cfbef1242da4ed657e6a0a5fbf1525cf3ff",
+          "assetRef": "audio/03-golden-hour-loop/stems/other.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -26.152,
+          "peakDbfs": -10.341,
+          "residualDriftDb": 0.0,
+          "file": "audio/03-golden-hour-loop/stems/other.wav",
+          "bytes": 1508264,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8550.0,
+          "engine": "synthetic-crossover-fallback-v1"
+        }
+      },
+      "display": {
+        "title": "Golden Hour Loop",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "licenseRef": {
+        "id": "CC0-1.0",
+        "name": "Creative Commons Zero 1.0 Universal",
+        "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "source": {
+        "file": "audio/03-golden-hour-loop/source.wav",
+        "sha256": "20aab4205edcbbf0ddcb163356c31b04d3efd66ea918a65ad287f7b7f8337879",
+        "bytes": 1508264,
+        "sampleRate": 44100,
+        "channels": 2,
+        "durationMs": 8550.0,
+        "engine": "source"
+      },
+      "downbeatMs": 0.0,
+      "beatgrid": [
+        0.0,
+        500.0,
+        1000.0,
+        1500.0,
+        2000.0,
+        2500.0,
+        3000.0,
+        3500.0,
+        4000.0,
+        4500.0,
+        5000.0,
+        5500.0,
+        6000.0,
+        6500.0,
+        7000.0,
+        7500.0,
+        8000.0,
+        8500.0
+      ],
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0.0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 2000.0,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 4000.0,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 6000.0,
+          "label": "Outro"
+        }
+      ],
+      "key": {
+        "root": "C",
+        "mode": "major",
+        "camelot": "8B"
+      },
+      "loudnessLufs": -17.037,
+      "analysisVersion": "dj4-2026.12-v1",
+      "tags": [
+        "sunset-house",
+        "loopable"
+      ],
+      "provenance": {
+        "origin": "cc0-synthesis",
+        "timedRunEligible": true,
+        "generator": "tools/dj-crate/prepare-crate.py --demo",
+        "engine": "synthetic-crossover-fallback-v1"
+      },
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    {
+      "trackId": "trk_6387bd825f9c0231",
+      "title": "Tidal Ember",
+      "artist": "StrudelAI CC0 Lab",
+      "license": "CC0-1.0",
+      "sha256": "2b475dca79be0fadde80245ab40b6043a5f2e40de6d6ace7eae76d3e6453bb71",
+      "durationSec": 8.05,
+      "bpm": 128.0,
+      "bpmVerified": true,
+      "downbeatSec": 0.0,
+      "musicalKey": "F minor",
+      "camelotKey": "4A",
+      "integratedLufs": -17.902,
+      "phraseBars": 4,
+      "cuePointsSec": [
+        0.0,
+        1.875,
+        3.75,
+        5.625
+      ],
+      "stems": {
+        "drums": {
+          "stem": "drums",
+          "sha256": "ebe04e5de06ca930911bc8cf44878512db3c542e264c0f96073f9c62240bad76",
+          "assetRef": "audio/04-tidal-ember/stems/drums.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -30.299,
+          "peakDbfs": -13.0,
+          "residualDriftDb": 0.0,
+          "file": "audio/04-tidal-ember/stems/drums.wav",
+          "bytes": 1420064,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8050.0,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "bass": {
+          "stem": "bass",
+          "sha256": "7a482f4fb37b8309b2b7117aec790f24c10b65ab36bad9a60d3dfee498daf954",
+          "assetRef": "audio/04-tidal-ember/stems/bass.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -22.487,
+          "peakDbfs": -4.582,
+          "residualDriftDb": 0.0,
+          "file": "audio/04-tidal-ember/stems/bass.wav",
+          "bytes": 1420064,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8050.0,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "vocals": {
+          "stem": "vocals",
+          "sha256": "ccf932e08e8ed1f2df633cdb36b6a04f4e51ec14eec8058c5cb1a6365ebc5b68",
+          "assetRef": "audio/04-tidal-ember/stems/vocals.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -26.267,
+          "peakDbfs": -16.8,
+          "residualDriftDb": 0.0,
+          "file": "audio/04-tidal-ember/stems/vocals.wav",
+          "bytes": 1420064,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8050.0,
+          "engine": "synthetic-crossover-fallback-v1"
+        },
+        "other": {
+          "stem": "other",
+          "sha256": "1a6bf3468328dfc6aeb3b39838998df3932c7ac746b5b738bf459b2068882db6",
+          "assetRef": "audio/04-tidal-ember/stems/other.wav",
+          "downbeatOffsetMs": 0.0,
+          "lufs": -27.89,
+          "peakDbfs": -11.845,
+          "residualDriftDb": 0.0,
+          "file": "audio/04-tidal-ember/stems/other.wav",
+          "bytes": 1420064,
+          "sampleRate": 44100,
+          "channels": 2,
+          "durationMs": 8050.0,
+          "engine": "synthetic-crossover-fallback-v1"
+        }
+      },
+      "display": {
+        "title": "Tidal Ember",
+        "artist": "StrudelAI CC0 Lab"
+      },
+      "licenseRef": {
+        "id": "CC0-1.0",
+        "name": "Creative Commons Zero 1.0 Universal",
+        "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "source": {
+        "file": "audio/04-tidal-ember/source.wav",
+        "sha256": "2b475dca79be0fadde80245ab40b6043a5f2e40de6d6ace7eae76d3e6453bb71",
+        "bytes": 1420064,
+        "sampleRate": 44100,
+        "channels": 2,
+        "durationMs": 8050.0,
+        "engine": "source"
+      },
+      "downbeatMs": 0.0,
+      "beatgrid": [
+        0.0,
+        468.75,
+        937.5,
+        1406.25,
+        1875.0,
+        2343.75,
+        2812.5,
+        3281.25,
+        3750.0,
+        4218.75,
+        4687.5,
+        5156.25,
+        5625.0,
+        6093.75,
+        6562.5,
+        7031.25,
+        7500.0,
+        7968.75
+      ],
+      "cuePoints": [
+        {
+          "id": "intro",
+          "bar": 1,
+          "ms": 0.0,
+          "label": "Intro loop"
+        },
+        {
+          "id": "groove",
+          "bar": 2,
+          "ms": 1875.0,
+          "label": "Groove"
+        },
+        {
+          "id": "lift",
+          "bar": 3,
+          "ms": 3750.0,
+          "label": "Lift"
+        },
+        {
+          "id": "outro",
+          "bar": 4,
+          "ms": 5625.0,
+          "label": "Outro"
+        }
+      ],
+      "key": {
+        "root": "F",
+        "mode": "minor",
+        "camelot": "4A"
+      },
+      "loudnessLufs": -17.902,
+      "analysisVersion": "dj4-2026.12-v1",
+      "tags": [
+        "peak-time",
+        "loopable"
+      ],
+      "provenance": {
+        "origin": "cc0-synthesis",
+        "timedRunEligible": true,
+        "generator": "tools/dj-crate/prepare-crate.py --demo",
+        "engine": "synthetic-crossover-fallback-v1"
+      },
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    }
+  ],
+  "manifestSha256": "7dcafd034b5dcd3be2e4719aada3abb0d2c269536f4728a7661dc7bf6ed73507"
+}

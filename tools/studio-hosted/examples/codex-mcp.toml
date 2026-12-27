@@ -1,0 +1,9 @@
+# Codex MCP host recipe for the StrudelAI hosted Studio (contract 1.4).
+# Copy this block into ~/.codex/config.toml (or the project's Codex config) and replace the
+# checkout path and base URL as needed. The stdio bridge auto-detects a real hosted /mcp endpoint
+# and proxies all 32 tools; on a legacy REST-only mock server it falls back to the REST client.
+# Pair at runtime with hosted_pair_redeem using the one-use code shown by the browser studio.
+
+[mcp_servers.strudel-studio-hosted]
+command = "node"
+args = ["tools/studio-hosted/mcp-server.mjs", "--base-url", "http://127.0.0.1:3172"]

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "takeId": "championship-r1-perfect-set-example",
+  "clock": "performanceTimeline",
+  "events": [
+    { "requestId": "req_21", "intendedBar": 21, "status": "rejected", "httpStatus": 409, "atMs": 37500 },
+    { "requestId": "req_33", "intendedBar": 33, "status": "applied", "atMs": 60000 },
+    { "requestId": "req_49", "intendedBar": 49, "status": "cancelled_by_performer", "atMs": 90000 }
+  ],
+  "missingObservationCount": 0,
+  "missingMilestones": []
+}

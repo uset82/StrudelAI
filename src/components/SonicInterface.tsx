@@ -31,7 +31,7 @@ import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
 import { CodePlaybackMixer, MIX_LANES, type CodeMixChannel, type CodeMixerStrip, type GateChanges } from '@/lib/audio/codePlaybackMixer';
 import { CODE_ORBITS, CODE_STEMS, extractCodeMixerTracks, readCodeMixerStack, replaceCodeMixerSection, replaceCodeMixerSections, routeCodeMixerSource, scoreStems } from '@/lib/studio/codeMixerRouting';
-import { spliceHostedRange, toHostedDiagnostics, type HostedCommandUpdate, type HostedPendingSetlistDraft, type HostedPerformMove, type HostedSetlistPlan, type HostedTakeStatus } from '@/lib/studio/hostedLanes';
+import { spliceHostedRange, toHostedDiagnostics, type HostedCommandUpdate, type HostedPendingSetlistDraft, type HostedPerformMove, type HostedSetlistPlan, type HostedTakeStatus, type HostedV14PerformEnvelope } from '@/lib/studio/hostedLanes';
 import type { BrowserCuePort, BrowserPerformerPort, BrowserRehearsePort, BrowserSlotFillPort, BrowserTakeControlPort } from '@/lib/studio/browser-perform';
 import { validatePerformerCode, validateSlotFillSource } from '@/lib/studio/liveSlotValidator';
 import { IdePairApprovalSheet } from './IdePairApprovalSheet';
@@ -67,11 +67,13 @@ import { StudioDraftPanel } from './StudioDraftPanel';
 import { StudioPairingPanel, type IdePairApprovalHandle, type PerformerModeStatus } from './StudioPairingPanel';
 import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
+import { buildStudioCrateShare, createStudioHybridBridge, sanitizeHearingV3ForWire, SEASON1_CC0_CRATE_V1 } from '@/lib/dj/dj4Integration/studioHybridBridge';
 import type { DJSetProposal } from './DJSetDraftPanel';
 import type { createDjBrowserSession, DjReview } from '@/lib/studio/browser-dj-session';
 import { StudioEars } from '@/lib/audio/ears';
+import { captureModeFor, speakerHealthReport } from '@/lib/audio/speakerHealth';
 import { ownSounds } from '@/lib/audio/ownSounds';
-import { getMeterChannels, getStudioMasterAnalyser, getStudioOrbitOutput, peekStudioMasterOutput, readStudioStemLevel, readStudioMixerLevels, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
+import { ensureStudioMasterLimiter, getMeterChannels, getStudioMasterAnalyser, getStudioOrbitOutput, peekStudioMasterOutput, readStudioStemLevel, readStudioMixerLevels, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { readArrangementLaneLevel, syncLiveArrangementMix } from '@/lib/audio/arrangementAudioBus';
 import { ARRANGE_QUICK_SUGGESTIONS } from '@/lib/studio/arrangeChatPlan';
 import { ArrangementConsoleMixer } from './arrange/ArrangementConsoleMixer';
@@ -210,6 +212,23 @@ type UndoEntry =
 
 type TransportMode = 'PAT' | 'SONG';
 type CodeTab = 'living' | 'source' | 'rack' | 'spectrum';
+
+const StudioDjPane = React.memo(
+    function StudioDjPane(
+        props: React.ComponentProps<typeof DJMixerView> & { hybridRev: number },
+    ) {
+        const { hybridRev: _hybridRev, ...djProps } = props;
+        void _hybridRev;
+        return <DJMixerView {...djProps} />;
+    },
+    (prev, next) =>
+        !prev.active &&
+        !next.active &&
+        prev.hybridEngine === next.hybridEngine &&
+        prev.hybridRev === next.hybridRev &&
+        prev.transitionProposal === next.transitionProposal &&
+        prev.djSetProposal === next.djSetProposal,
+);
 
 const VIBECODER_QUICK_SUGGESTIONS = [
     { id: 'deep-bass', label: 'Add a deeper analog bass', prompt: 'Replace the bass track with a deeper, syncopated analog sub-bass line in C minor and keep the other tracks unchanged.' },
@@ -565,27 +584,50 @@ export default function SonicInterface() {
     // The AI's ears. They listen only while a paired AI reads the take status.
     const [ears] = useState(() => new StudioEars(() => {
         const orbits = editorLayer.current ? CODE_ORBITS : STUDIO_ORBITS, { volume, muted } = codeMixer.snapshot().master;
+        const mix = peekStudioMasterOutput();
         return {
-            mix: peekStudioMasterOutput(), master: !editorLayer.current ? 1 : muted ? 0 : volume,
+            mix,
+            postLimiter: performerActive.current && mix && mix.context.state === 'running' ? ensureStudioMasterLimiter(mix) : null,
+            master: !editorLayer.current ? 1 : muted ? 0 : volume,
             stems: Object.fromEntries(CODE_STEMS.map(stem => [stem, getStudioOrbitOutput(orbits[stem])])),
         };
     }));
+    const readFohEars = useCallback(() => ears.readV3(), [ears]);
+    const cachedEarsV3Ref = useRef<{ at: number; value: HostedTakeStatus['earsV3'] }>({ at: 0, value: undefined });
     useEffect(() => () => ears.stop(), [ears]);
     const dropoutsBefore = useRef<ReturnType<typeof readStudioDropouts>>(null);
     const [rehearsed, setRehearsed] = useState<{ requestId: string; bar: number | null; report: Rehearsal; set?: { text: string; ok: boolean; sections?: SetRehearsalSection[] } }[]>([]);
     const unchecked = useRef(new Set<string>());
     const scheduledMixes = useRef(new Map<string, { operations: LiveMixOperation[]; moved: [CodeChannel, MixControl][]; confirmations: (() => boolean)[] }>());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
-    const liveTakeKey = useSyncExternalStore(
-        liveTake.subscribe,
-        () => {
-            const snap = liveTake.snapshot();
-            return `${snap.state}:${snap.bar}`;
+    const [hybridBridgeRev, setHybridBridgeRev] = useState(0);
+    const [hybridBridge] = useState(() => createStudioHybridBridge({
+        peekMasterOutput: peekStudioMasterOutput,
+        ensureLimiter: ensureStudioMasterLimiter,
+        clock: () => {
+            const c = readLiveTakeClock();
+            if (!c) return null;
+            const s = liveTake.snapshot();
+            const relCycle = Math.max(0, c.cycle - liveTake.originCycle());
+            return {
+                audioTime: c.audioTime,
+                cycle: relCycle,
+                secondsPerBar: c.secondsPerBar,
+                bar: Math.max(1, s.bar || Math.floor(relCycle) + 1),
+                beat: s.beatInBar || 1,
+                bpm: s.bpm || 120,
+                meter: meterOf(soundingCode.current || '') ?? '4/4',
+            };
         },
-        () => 'idle:0',
+        onStateChange: () => setHybridBridgeRev((rev) => rev + 1),
+    }));
+    useEffect(() => () => hybridBridge.dispose(), [hybridBridge]);
+    // DJ4.39: subscribe root SonicInterface only to take state transitions, never every bar tick.
+    const liveTakeState = useSyncExternalStore(
+        liveTake.subscribe,
+        () => liveTake.snapshot().state,
+        () => 'idle',
     );
-    const [liveTakeState, liveTakeBarStr] = liveTakeKey.split(':');
-    const liveTakeBar = Number(liveTakeBarStr) || 0;
     const liveTakeActive = liveTakeState === 'running' || liveTakeState === 'tail';
     const drumSampleStatus = useSyncExternalStore(subscribeDrumSampleStatus, getDrumSampleStatus, getDrumSampleStatus);
     const idePair = useIdePairRequests(!presentation);
@@ -644,6 +686,11 @@ export default function SonicInterface() {
     const [codeDraftError, setCodeDraftError] = useState('');
     const [pendingSetlistDraft, setPendingSetlistDraft] = useState<HostedPendingSetlistDraft | null>(null);
     const [setlistDraftError, setSetlistDraftError] = useState('');
+    const liveTakeBar = useSyncExternalStore(
+        liveTake.subscribe,
+        () => (pendingCodeDraft || pendingSetlistDraft ? liveTake.snapshot().bar : 0),
+        () => 0,
+    );
     const [agentRttMs, setAgentRttMs] = useState(0);
     const pairingAckQueueRef = useRef<StudioDirectAck[]>([]);
     const commandUpdateQueueRef = useRef<HostedCommandUpdate[]>([]);
@@ -2115,27 +2162,34 @@ export default function SonicInterface() {
         return { id: draftRoom + '/' + active, source: doc?.source ?? formatStrudelDisplayCode(editorSource),
             bpm: doc?.bpm ?? explicitRoomBpmRef.current ?? tempo, rackPlaying: livePlaying && !editorLayer.current };
     };
-    // F-007a: On the Code surface, the hosted snapshot's five tracks come directly from the editor's labelled stack
-    // with a monotonic revision that bumps on every editor change.
+    // F-007a & DJ4.65: Keep the hosted snapshot's five tracks bound to the active Code score while
+    // in Code view, while Code playback is running, or during a live take (even when viewing DJ/Arrange),
+    // and guarantee monotonic revision numbering across all workspace switches so /sync never 409s.
     const currentCodeEditorSource = editorDraft ?? formatStrudelDisplayCode(editorSource);
-    const extractedCodeTracks = viewMode === 'simple' ? extractCodeMixerTracks(currentCodeEditorSource) : null;
+    const keepCodeTracksActive = viewMode === 'simple' || editorPlayback === 'playing' || liveTakeActive;
+    const extractedCodeTracks = useMemo(
+        () => (keepCodeTracksActive ? extractCodeMixerTracks(currentCodeEditorSource) : null),
+        [keepCodeTracksActive, currentCodeEditorSource],
+    );
     const hostedProject = useMemo(() => {
-        if (!extractedCodeTracks) return studioProject;
-        const key = JSON.stringify(extractedCodeTracks);
+        const activeTracks = extractedCodeTracks ?? studioProject.tracks;
+        const key = JSON.stringify(activeTracks);
         const tracker = codeSnapshotState.current;
         if (tracker.tracks === null) {
             tracker.revision = Math.max(tracker.revision, studioProject.revision);
             tracker.tracksKey = key;
-            tracker.tracks = extractedCodeTracks;
+            tracker.tracks = activeTracks;
         } else if (tracker.tracksKey !== key) {
             tracker.revision = Math.max(tracker.revision + 1, studioProject.revision + 1);
             tracker.tracksKey = key;
-            tracker.tracks = extractedCodeTracks;
+            tracker.tracks = activeTracks;
+        } else if (studioProject.revision > tracker.revision) {
+            tracker.revision = studioProject.revision;
         }
         return {
             ...studioProject,
             revision: tracker.revision,
-            tracks: extractedCodeTracks,
+            tracks: activeTracks,
         };
     }, [extractedCodeTracks, studioProject]);
     const hostedProjectRef = useRef(hostedProject);
@@ -2144,7 +2198,7 @@ export default function SonicInterface() {
     // F-007b: Stage co-pilot drafts directly against the Code editor's labelled stack when on the Code surface.
     const stagePairedCodeDraft = useCallback((proposal: StudioPairedTrackProposal): StudioPairingAck => {
         const currentSource = readPairedDocument().source;
-        const tracks = viewMode === 'simple' ? extractCodeMixerTracks(currentSource) : null;
+        const tracks = (viewMode === 'simple' || editorPlayback === 'playing' || liveTakeActive) ? extractCodeMixerTracks(currentSource) : null;
         if (!tracks) return stagePairedDraft(proposal);
         const reject = (reason: string): StudioPairingAck => ({ requestId: proposal.requestId, status: 'rejected', reason });
         if (proposal.expiresAt <= Date.now()) return reject('Draft expired.');
@@ -2283,6 +2337,25 @@ export default function SonicInterface() {
         }
         const heard = ears.read(), dropoutsNow = readStudioDropouts();
         dropoutsBefore.current ??= dropoutsNow;
+        const dropoutStats = dropoutsBetween(dropoutsBefore.current, dropoutsNow);
+        const underrunCount = dropoutStats.dropouts ?? 0;
+        const underrunTotalMs = dropoutStats.dropoutMs ?? 0;
+        const speakerHealth = speakerHealthReport({
+            underrunCount,
+            underrunTotalMs,
+            captureMode: captureModeFor({ recording: snap.recording, video: recordShowcaseVideo }),
+            latencyHintSec: 0.03,
+            status: underrunTotalMs >= 2000 ? 'stalled' : underrunCount > 0 ? 'degraded' : 'healthy',
+        });
+        ears.setSpeakerHealth(speakerHealth);
+        const nowPerfMs = performance.now();
+        if (nowPerfMs - cachedEarsV3Ref.current.at >= 800) {
+            cachedEarsV3Ref.current = {
+                at: nowPerfMs,
+                value: sanitizeHearingV3ForWire(ears.readV3()) ?? undefined,
+            };
+        }
+        const earsV3 = cachedEarsV3Ref.current.value;
         const mixSnap = codeMixer.snapshot();
         const tone = mixTone(channel => channel === 'master' ? { ...mixSnap.master, reverb: mixSnap.reverb.volume } : mixSnap[channel]);
         const nextPhraseBar = Math.ceil(Math.max(1, snap.bar) / 8) * 8 + 1;
@@ -2322,7 +2395,17 @@ export default function SonicInterface() {
             },
             safeLoop: safeLoop ? { from: safeLoop.place } : null,
             ownSounds: ownSounds.snapshot().map(({ name, bars, seconds }) => ({ name, bars, seconds: Math.round(seconds * 100) / 100 })),
-            hearing: heard ? { ...heard, key: heardKey, dropouts: dropoutsBetween(dropoutsBefore.current, dropoutsNow).dropouts } : null,
+            hearing: heard ? { ...heard, key: heardKey, dropouts: dropoutStats.dropouts } : null,
+            ...(earsV3 ? { earsV3 } : {}),
+            speakerHealth,
+            hybrid: hybridBridge.readHostedSnapshot({
+                codeStemsActive: playingCodeStems,
+                recordingActive: snap.recording,
+                recordingElapsedSec: snap.elapsedSeconds,
+            }),
+            ...(performerStatus?.active
+                ? { crateShare: buildStudioCrateShare(true, performerStatus.clientLabel) }
+                : {}),
             rehearsals: rehearsed.map(({ requestId, bar, set, report: { problems, notes, key, mix, stems } }) => ({
                 requestId,
                 ...(bar ? { bar } : {}),
@@ -2384,7 +2467,7 @@ export default function SonicInterface() {
             })),
             levels,
         };
-    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop, rehearsed, ears, heardKey]);
+    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop, rehearsed, ears, heardKey, recordShowcaseVideo, hybridBridge, playingCodeStems]);
 
     // F-009: Pairing and remote transport never stop an already-running Code editor mix unexpectedly.
     const performPairedCodeTransport = useCallback((action: StudioTransportAction, stillAuthorized: () => boolean) => {
@@ -3023,6 +3106,35 @@ export default function SonicInterface() {
             }
             if (!isTransportAudioUnlocked()) return { ok: false, reason: 'user_action_required' };
             const snap = liveTake.snapshot();
+            if (cmd.v14) {
+                const env: HostedV14PerformEnvelope = cmd.v14;
+                if (env.kind === 'bundle') {
+                    if (env.codeEdits?.length) {
+                        for (const edit of env.codeEdits) {
+                            if (!validatePerformerCode(edit.source).ok) return { ok: false, reason: 'invalid_draft' };
+                        }
+                    }
+                    const targetBar = cmd.targetBar ?? (cmd.timing ? plannedBar(cmd.timing, snap.bar) : undefined);
+                    if (snap.state === 'running' && targetBar !== undefined && !liveTake.isAhead(targetBar, cmd.beat)) {
+                        return { ok: false, reason: 'late' };
+                    }
+                    return { ok: true, ...(targetBar !== undefined ? { targetBar } : {}) };
+                }
+                if (env.action === 'replace') {
+                    if (env.source && !validatePerformerCode(env.source).ok) return { ok: false, reason: 'invalid_draft' };
+                    if (env.edits?.length) {
+                        for (const edit of env.edits) {
+                            if (!validatePerformerCode(edit.source).ok) return { ok: false, reason: 'invalid_draft' };
+                        }
+                    }
+                    const targetBar = env.targetBar ?? cmd.targetBar;
+                    if (snap.state === 'running' && targetBar !== undefined && !liveTake.isAhead(targetBar, env.beat ?? cmd.beat)) {
+                        return { ok: false, reason: 'late' };
+                    }
+                    return { ok: true, ...(targetBar !== undefined ? { targetBar } : {}) };
+                }
+                return { ok: true };
+            }
             if (cmd.moves?.length) {
                 let earliestTargetBar: number | undefined;
                 for (const sub of cmd.moves) {
@@ -3210,6 +3322,194 @@ export default function SonicInterface() {
                 if (trackCommandCue) commandUpdateQueueRef.current.push({ requestId: cueId, status: 'completed' });
                 return { ok: true, nextBaseSource: resolvedSource ?? runningBaseSource };
             };
+
+            if (cmd.v14) {
+                const env = cmd.v14;
+                if (env.kind === 'cue_control') {
+                    liveTake.cancel(
+                        env.targetRequestId,
+                        env.action === 'replace' ? 'Replaced by AI Performer cue.' : 'Cancelled by AI Performer.',
+                    );
+                    if (env.action === 'cancel') {
+                        hybridBridge.cancelTransition('v14_cue_cancel');
+                        commandUpdateQueueRef.current.push({ requestId, status: 'completed' });
+                        return true;
+                    }
+                    const replaceRes = await armOrRunMove(
+                        {
+                            targetBar: env.targetBar ?? cmd.targetBar,
+                            beat: env.beat ?? cmd.beat,
+                            label: env.label ?? cmd.label ?? 'Replaced AI cue',
+                            source: env.source,
+                            edits: env.edits,
+                            operations: env.operations,
+                            ramps: env.ramps,
+                            macro: env.macro,
+                        },
+                        requestId,
+                        soundingCode.current || previousSource,
+                        true,
+                    );
+                    return replaceRes.ok;
+                }
+
+                const preloaded = await hybridBridge.preloadBundleTracks(env);
+                if (!preloaded.ok) return false;
+                const nonLoadDeckOps = env.deckOps?.filter((op) => op.action !== 'load');
+                const runtimeDeckEnvelope: HostedV14PerformEnvelope = {
+                    kind: 'bundle',
+                    ...(nonLoadDeckOps?.length ? { deckOps: nonLoadDeckOps } : {}),
+                    ...(env.stemOps?.length ? { stemOps: env.stemOps } : {}),
+                    ...(env.transition ? { transition: env.transition } : {}),
+                };
+                const hasDeckRuntimeOps = Boolean(
+                    nonLoadDeckOps?.length || env.stemOps?.length || env.transition,
+                );
+                const hasCodeOrMixOps = Boolean(env.codeEdits?.length || env.mixerOps?.length);
+                const bundleTargetBar = cmd.targetBar ?? (cmd.timing ? plannedBar(cmd.timing, snap.bar) : undefined);
+
+                if (snap.state === 'running' && bundleTargetBar !== undefined) {
+                    const immediateBarEnvelope: HostedV14PerformEnvelope | null =
+                        nonLoadDeckOps?.length || env.stemOps?.length
+                            ? {
+                                  kind: 'bundle',
+                                  ...(nonLoadDeckOps?.length ? { deckOps: nonLoadDeckOps } : {}),
+                                  ...(env.stemOps?.length ? { stemOps: env.stemOps } : {}),
+                              }
+                            : null;
+                    const scheduleHybridAtBoundary = (at: { audioTime: number }, stillArmed: () => boolean) => {
+                        let fired = false;
+                        let cancelAlarm: (() => void) | undefined;
+                        if (env.transition) {
+                            const planned = hybridBridge.scheduleHybridTransition({
+                                from: env.transition.from,
+                                bars: env.transition.bars,
+                                style: env.transition.style,
+                                targetBar: bundleTargetBar,
+                                meter: meterOf(soundingCode.current || previousSource) ?? '4/4',
+                            });
+                            if (!planned.ok) {
+                                throw Error(planned.reason ?? 'Hybrid transition rejected.');
+                            }
+                        }
+                        const runAtDownbeat = () => {
+                            if (fired || !stillArmed()) return;
+                            fired = true;
+                            if (immediateBarEnvelope) {
+                                void hybridBridge.applyV14DeckAndStemOps(immediateBarEnvelope, {
+                                    requestId,
+                                    targetBar: bundleTargetBar,
+                                });
+                            }
+                        };
+                        const liveClock = readLiveTakeClock();
+                        if (immediateBarEnvelope && liveClock?.alarm) {
+                            cancelAlarm = liveClock.alarm(at.audioTime, runAtDownbeat);
+                        }
+                        return {
+                            ensureFired: () => {
+                                runAtDownbeat();
+                                return true;
+                            },
+                            cancel: () => {
+                                cancelAlarm?.();
+                                if (env.transition) hybridBridge.cancelTransition('bundle_cancelled');
+                            },
+                        };
+                    };
+
+                    if (hasCodeOrMixOps) {
+                        const codeRes = await armOrRunMove(
+                            {
+                                targetBar: bundleTargetBar,
+                                beat: cmd.beat,
+                                label: cmd.label ?? 'AI Hybrid Bundle',
+                                edits: env.codeEdits,
+                                operations: env.mixerOps?.map((op) => ({
+                                    type: 'set_strip' as const,
+                                    trackId: op.trackId,
+                                    control: op.control,
+                                    value: op.value,
+                                    ...(op.durationBars !== undefined ? { durationBars: op.durationBars } : {}),
+                                })),
+                            },
+                            requestId,
+                            soundingCode.current || previousSource,
+                            true,
+                        );
+                        if (!codeRes.ok) return false;
+                        if (hasDeckRuntimeOps) {
+                            const deckCueId = `${requestId}-hybrid`;
+                            let handle: ReturnType<typeof scheduleHybridAtBoundary> | null = null;
+                            const deckReceipt = liveTake.arm({
+                                requestId: deckCueId,
+                                timing: { takeId: snap.takeId, afterBar: snap.bar, quantize: 'next_bar', beat: cmd.beat },
+                                targetBar: bundleTargetBar,
+                                mixerOnly: true,
+                                label: `${cmd.label ?? 'AI Hybrid Bundle'} (decks)`,
+                                changes: [{ track: 'master', kind: 'hybridBundle', value: bundleTargetBar }],
+                                prepare: (at, stillArmed) => {
+                                    handle = scheduleHybridAtBoundary(at, stillArmed);
+                                },
+                                applied: () => handle ? handle.ensureFired() : true,
+                                cancel: () => handle?.cancel(),
+                            });
+                            if (deckReceipt.status !== 'armed') {
+                                liveTake.cancel(requestId, 'Companion hybrid deck cue rejected.');
+                                armedCommandCueRef.current.delete(requestId);
+                                return false;
+                            }
+                        }
+                        return true;
+                    }
+                    let onlyHandle: ReturnType<typeof scheduleHybridAtBoundary> | null = null;
+                    const onlyDeckReceipt = liveTake.arm({
+                        requestId,
+                        timing: { takeId: snap.takeId, afterBar: snap.bar, quantize: 'next_bar', beat: cmd.beat },
+                        targetBar: bundleTargetBar,
+                        mixerOnly: true,
+                        label: cmd.label ?? 'AI Hybrid Deck Bundle',
+                        changes: [{ track: 'master', kind: 'hybridBundle', value: bundleTargetBar }],
+                        prepare: (at, stillArmed) => {
+                            onlyHandle = scheduleHybridAtBoundary(at, stillArmed);
+                        },
+                        applied: () => onlyHandle ? onlyHandle.ensureFired() : true,
+                        cancel: () => onlyHandle?.cancel(),
+                    });
+                    if (onlyDeckReceipt.status !== 'armed') return false;
+                    armedCommandCueRef.current.add(requestId);
+                    return true;
+                }
+
+                if (hasDeckRuntimeOps) {
+                    const deckRes = await hybridBridge.applyV14DeckAndStemOps(runtimeDeckEnvelope, {
+                        requestId,
+                        targetBar: bundleTargetBar,
+                    });
+                    if (!deckRes.ok) return false;
+                }
+                if (hasCodeOrMixOps) {
+                    const immediateRes = await armOrRunMove(
+                        {
+                            label: cmd.label ?? 'AI Hybrid Bundle',
+                            edits: env.codeEdits,
+                            operations: env.mixerOps?.map((op) => ({
+                                type: 'set_strip' as const,
+                                trackId: op.trackId,
+                                control: op.control,
+                                value: op.value,
+                                ...(op.durationBars !== undefined ? { durationBars: op.durationBars } : {}),
+                            })),
+                        },
+                        requestId,
+                        soundingCode.current || previousSource,
+                        true,
+                    );
+                    return immediateRes.ok;
+                }
+                commandUpdateQueueRef.current.push({ requestId, status: 'completed' });
+                return true;
+            }
 
             if (cmd.moves?.length) {
                 const ordered = [...cmd.moves].sort((a, b) => {
@@ -4185,7 +4485,10 @@ export default function SonicInterface() {
                                                     livePerformance={() => { const snap = liveTake.snapshot(); return snap.takeId ? sharedLiveTake(snap) : undefined; }}
                                                     takeStatus={readTakeStatus} stagePairedSetlist={stagePairedSetlist} cuePort={cuePort}
                                                     slotFillPort={slotFillPort} performerPort={performerPort} takeControlPort={takeControlPort} rehearsePort={rehearsePort}
-                                                    pairApprovalRef={pairApprovalRef} onPerformerStateChange={setPerformerStatus} onIdePairDecided={idePair.removeLocal}
+                                                    pairApprovalRef={pairApprovalRef} onPerformerStateChange={nextStatus => {
+                                                        if (!nextStatus?.active) hybridBridge.revokeRemoteControl();
+                                                        setPerformerStatus(nextStatus);
+                                                    }} onIdePairDecided={idePair.removeLocal}
                                                     activeRoom={idePair.activeRoom ?? draftRoom}
                                                     onSyncRttMs={ms => setAgentRttMs(prev => {
                                                         const smoothed = prev === 0 ? ms : Math.round(prev * 0.7 + ms * 0.3);
@@ -4238,6 +4541,7 @@ export default function SonicInterface() {
                                 <LiveTakePanel
                                     take={liveTake}
                                     archive={archive}
+                                    fohEars={performerStatus?.active && hybridBridge.hasLoadedCrateTrack() ? readFohEars : undefined}
                                     takeBpm={readPairedDocument().bpm}
                                     meter={meterOf(readPairedDocument().source) ?? '4/4'}
                                     agentLatencyBars={agentRttMs > 0 ? Math.max(0, Math.ceil((agentRttMs / 1000) / (60 * barBeats() / Math.max(40, readPairedDocument().bpm)))) : 0}
@@ -4387,8 +4691,10 @@ export default function SonicInterface() {
                     </div>
                     <div hidden={viewMode !== 'garden'} className="wb-pane wb-instrument"><SynplantGarden key={draftKey} projectId={draftKey} onArrangePattern={arrangeGardenPattern} state={state} onApplyPattern={setTrackPattern}
                         patches={<><GardenPatchPanel stagePatch={stageGardenPatch}/><StudioDraftPanel {...studioDraftProps} placement="garden" onShowCode={showStudioDraftInCode}/></>}/></div>
-                    <div hidden={viewMode !== 'djmixer'} className="wb-pane wb-instrument"><DJMixerView bpm={state?.bpm || 120} active={viewMode === 'djmixer'} transitionProposal={transitionProposal}
-                        djSetProposal={djSetProposal} actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj} onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)}/></div>
+                    <div hidden={viewMode !== 'djmixer'} className="wb-pane wb-instrument"><StudioDjPane hybridRev={hybridBridgeRev} bpm={state?.bpm || 120} active={viewMode === 'djmixer'}
+                        hybridEngine={hybridBridge.hasLoadedCrateTrack() ? hybridBridge : null} fohEars={viewMode === 'djmixer' ? readFohEars : undefined} crate={SEASON1_CC0_CRATE_V1}
+                        transitionProposal={transitionProposal} djSetProposal={djSetProposal} actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj}
+                        onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)}/></div>
                     {ssnnWorkspace && <div className="wb-pane wb-instrument"><SSNNSynthesizer sessionBpm={state?.bpm || 128} isPlaying={livePlaying} workstationAnalyser={analyser}
                         ssnnState={ssnn.state} onStateChange={ssnn.updateLocal} presetDrafts={<SsnnPresetDraftPanel {...ssnn.controls}/>}
                         inspectorOpen={ssnnInspectorOpen} onInspectorOpenChange={setSsnnInspectorOpen}

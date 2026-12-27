@@ -1,5 +1,8 @@
 import { encodeStereoWav } from '@/lib/arrangement/arrangementExport';
+import { DJ_CHUNKED_MAX_SECONDS } from '@/lib/dj/mixRecording';
 import type { InstrumentType } from '@/types/sonic';
+
+export const SHOWCASE_CHUNKED_MAX_SECONDS = DJ_CHUNKED_MAX_SECONDS;
 
 /**
  * Lossless 48 kHz Stereo PCM WAV tap + synchronized 30 fps Visualizer & Hardware HUD Video+Audio recorder.
@@ -227,10 +230,19 @@ export function startShowcaseVideoCapture({
     analyser,
     audioStream,
     readHud,
+    chunkMs,
+    maxSeconds,
+    onChunk,
 }: {
     analyser: AnalyserNode;
     audioStream: MediaStream;
     readHud: () => ShowcaseHudSnapshot;
+    /** DJ4.49: timeslice in ms; defaults to 250 ms. */
+    chunkMs?: number;
+    /** DJ4.49: hard cap for streamed captures; defaults to 1200 s (20 min). */
+    maxSeconds?: number;
+    /** DJ4.49: stream each MediaRecorder timeslice out instead of accumulating in memory. */
+    onChunk?: (chunk: Blob, index: number) => void | Promise<void>;
 }): ShowcaseVideoCaptureHandle | null {
     if (typeof document === 'undefined') return null;
     const chosen = pickShowcaseVideoMimeType();
@@ -471,20 +483,37 @@ export function startShowcaseVideoCapture({
         return null;
     }
 
+    const chunkCount = { value: 0 };
     recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        if (ev.data && ev.data.size > 0) {
+            if (onChunk) {
+                const index = chunkCount.value++;
+                try { void onChunk(ev.data, index); } catch { /* sink failure cannot break audio capture */ }
+            } else {
+                chunks.push(ev.data);
+            }
+        }
     };
 
     let stopped = false;
     let stopPromise: Promise<Blob | null> | null = null;
+    const limitMs = (maxSeconds ?? SHOWCASE_CHUNKED_MAX_SECONDS) * 1000;
+    const limitTimer = onChunk || maxSeconds !== undefined
+        ? globalThis.setTimeout(() => {
+            if (!stopped && recorder.state === 'recording') {
+                try { recorder.stop(); } catch { /* already stopped */ }
+            }
+        }, limitMs)
+        : null;
 
     const cleanupTracks = () => {
+        if (limitTimer !== null) globalThis.clearTimeout(limitTimer);
         globalThis.clearInterval(frameTimer);
         videoStream.getTracks().forEach((t) => t.stop());
         clonedAudioTracks.forEach((t) => t.stop());
     };
 
-    recorder.start(250);
+    recorder.start(chunkMs ?? 250);
 
     return {
         mimeType: chosen.mimeType,

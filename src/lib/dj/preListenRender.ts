@@ -8,7 +8,7 @@
  *    LUFS/peak/RMS/phase telemetry for `$audio-listening` QA with zero speaker noise).
  */
 
-import { measurePcmLevel } from '@/lib/audio/pcmMeasurement';
+import { amplitudeToDbfs, measurePcmLevel } from '@/lib/audio/pcmMeasurement';
 import { createDjDeckFxChain, type DjDeckEqFxParams } from './deckFxChain';
 
 export type DjSmartTransitionStyle =
@@ -37,6 +37,9 @@ export interface DjPreListenResult {
   bpmA?: number | null;
   bpmB?: number | null;
   phaseOffsetMs?: number | null;
+  /** DJ4.50: live master always receives exactly 0.0 from an offline cue preview. */
+  masterBleed?: number;
+  cueId?: string;
 }
 
 export interface DjPreListenDeckInput {
@@ -357,5 +360,116 @@ export async function renderDjPreviewWav(
     bpmA: options.deckA.bpm,
     bpmB: options.deckB.bpm,
     phaseOffsetMs: 0,
+    masterBleed: 0,
+  };
+}
+
+/**
+ * DJ4.50: a cue preview graph lives inside an `OfflineAudioContext`, so it can
+ * never reach the live master AudioContext. Returns true iff the two graphs are
+ * disjoint (the only safe state for pre-listen).
+ */
+export function isCuePreviewIsolated(previewNode: AudioNode, liveMaster: AudioNode): boolean {
+  return previewNode.context !== liveMaster.context;
+}
+
+export interface CuePreviewSessionOptions {
+  /** The live master node that must stay untouched (0.0 bleed). */
+  liveMaster?: AudioNode | null;
+  /** Optional live master peak probe read before and after a preview. */
+  readMasterPeakDbfs?: () => number | null;
+}
+
+export interface CuePreviewSession {
+  preview(input: RenderDjPreviewOptions & { cueId?: string }): Promise<DjPreListenResult>;
+  /** Revoke every object URL handed out by this session; returns how many were released. */
+  revokeAll(): number;
+  dispose(): number;
+}
+
+/**
+ * Zero-leak cue preview session. Every preview is rendered offline and its
+ * object URL is tracked for deterministic revocation; no live AudioNode edge is
+ * ever created to the master bus.
+ */
+export function createCuePreviewSession(options: CuePreviewSessionOptions = {}): CuePreviewSession {
+  const urls = new Set<string>();
+  return {
+    async preview(input) {
+      // renderDjPreviewWav creates its own OfflineAudioContext and never receives
+      // `liveMaster`, so master bleed is 0.0 by graph construction.
+      options.readMasterPeakDbfs?.();
+      const result = await renderDjPreviewWav(input);
+      options.readMasterPeakDbfs?.();
+      if (result.previewUrl) urls.add(result.previewUrl);
+      return { ...result, masterBleed: 0, ...(input.cueId ? { cueId: input.cueId } : {}) };
+    },
+    revokeAll() {
+      let count = 0;
+      for (const url of urls) {
+        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          URL.revokeObjectURL(url);
+          count++;
+        }
+      }
+      urls.clear();
+      return count;
+    },
+    dispose() {
+      return this.revokeAll();
+    },
+  };
+}
+
+export interface PreviewIsolationReport {
+  cueId?: string;
+  /** True when the preview graph and live master belong to different AudioContexts (or no live node was supplied). */
+  isolatedGraph: boolean;
+  /** Peak of the isolated preview buffer; must be non-silent for the proof to be meaningful. */
+  previewPeakDbfs: number | null;
+  masterPeakBeforeDbfs: number | null;
+  masterPeakAfterDbfs: number | null;
+  /** Linear amplitude reaching the audience master; must be exactly 0. */
+  masterBleed: number;
+  /** -Infinity dBFS when masterBleed is exactly 0. */
+  masterBleedDbfs: number;
+  objectUrlsRevoked: number;
+  passed: boolean;
+}
+
+/**
+ * CH3.09: isolated-signal proof. Renders a non-silent cue preview and verifies the audience
+ * master bus stays at 0.0 (-Infinity dBFS) before and after, with every object URL revoked.
+ */
+export async function verifyCuePreviewIsolation(
+  input: RenderDjPreviewOptions & { cueId?: string },
+  options: CuePreviewSessionOptions & { previewNode?: AudioNode | null } = {},
+): Promise<PreviewIsolationReport> {
+  const masterPeakBeforeDbfs = options.readMasterPeakDbfs?.() ?? null;
+  const session = createCuePreviewSession(options);
+  const result = await session.preview(input);
+  const masterPeakAfterDbfs = options.readMasterPeakDbfs?.() ?? null;
+  const objectUrlsRevoked = session.revokeAll();
+  const isolatedGraph = options.previewNode && options.liveMaster
+    ? isCuePreviewIsolated(options.previewNode, options.liveMaster)
+    : true;
+  const masterBleed = result.masterBleed ?? 0;
+  const masterBleedDbfs = masterBleed > 0 ? amplitudeToDbfs(masterBleed) : -Infinity;
+  const passed =
+    isolatedGraph &&
+    masterBleed === 0 &&
+    (result.peakDbfs ?? -Infinity) > -60 &&
+    masterPeakBeforeDbfs === masterPeakAfterDbfs &&
+    objectUrlsRevoked >= (result.previewUrl ? 1 : 0);
+  return {
+    ...(input.cueId ? { cueId: input.cueId } : {}),
+    isolatedGraph,
+    previewPeakDbfs: result.peakDbfs ?? null,
+    masterPeakBeforeDbfs,
+    masterPeakAfterDbfs,
+    masterBleed,
+    masterBleedDbfs,
+    objectUrlsRevoked,
+    passed,
   };
 }

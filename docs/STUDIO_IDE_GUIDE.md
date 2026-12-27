@@ -338,3 +338,100 @@ npm run --silent studio -- call dj_plan_transition --input scratch/transition-in
 ```
 
 Copy the JSON result into **DJ → Phrase transition → Import CLI or MCP transition plan**. The browser previews against both currently playing file decks and schedules only after you select **Confirm next bar**. The plan by itself has no media access and never controls playback.
+
+---
+
+## Hosted MCP v1.4 (contract 1.4) — per-IDE status and copyable recipes
+
+**Updated 2026-12-27 (CH2.09 / CH2.14, base `ee2f609` + Gate-2 integration).** This section covers the hosted Studio MCP/CLI surface: `/api/studio/v1/mcp`, the stdio bridge `tools/studio-hosted/mcp-server.mjs`, and the CLI bridge `tools/studio-hosted/live-cli.mjs`. The older local Studio MCP (`npm run studio -- call ...`) described above is unchanged.
+
+### What is verified
+
+- `tools/list` returns **32 tools**: 25 v1.0–v1.3 tools + 7 v1.4 tools (`hosted_studio_hud`, `hosted_crate_browse`, `hosted_cue_preview`, `hosted_deck_perform`, `hosted_bundle_schedule`, `hosted_cue_replace`, `hosted_cue_cancel`). `hosted_help` matches `tools/list` and marks the new entries `since: "1.4"`.
+- **Three-path parity**: the same HUD (including the computed lead time: 875 ms and `nextSafeBar` 6 at bar 5, beat 3, phase .25, 120 BPM), deck transition, Strudel bundle, cue preview, cue replace, cue cancel and `take_control go_back` recovery run through (1) HTTP MCP against the real hosted route, (2) the stdio bridge spawned as `mcp-server.mjs`, and (3) `live-cli.mjs serve-remote` + CLI aliases; crate browse is compared HTTP vs CLI. Receipts, delivered commands, HUD views and the cue-control commands are compared in `test_dj4_deepseek_w2.ts`; the node suite runs it via `tools/studio-hosted/tests/parity.test.mjs`.
+- **v1.4 arguments** are validated against the server zod schemas (`tools/studio-hosted/tests/contract.test.mjs` → the CH2.08 test in `test_dj4_deepseek_w2.ts`).
+- **Command coverage** (32 tools): see `docs/STUDIO_COMPATIBILITY.md` → «Contrato de cliente v1.4».
+
+### Per-IDE matrix
+
+| Client | Recipe | Discovery (`tools/list` 32) | stdio bridge | CLI bridge | HTTP MCP | 7 v1.4 tools | Real app run |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ZCode | `examples/mcp-host-configs.md` (generic MCP host) | verified (shared transport) | verified (shared transport) | verified | verified (real route) | verified | **untested (app)** |
+| WorkBuddy | `examples/mcp-host-configs.md` (generic MCP host) | verified (shared transport) | verified (shared transport) | verified | verified (real route) | verified | **untested (app)** |
+| DeepSeek | `examples/mcp-host-configs.md` (generic MCP host) | verified (shared transport) | verified (shared transport) | verified | verified (real route) | verified | **untested (app)** |
+| Cursor | `examples/cursor-mcp.json` (run by `ide-examples.test.mjs` against the mock server) | verified (shared transport) | verified | verified | verified (real route) | verified | **untested (app)** |
+| Claude Code | `examples/claude-code-mcp.json` (`.mcp.json`; statically validated) | verified (shared transport) | verified | verified | verified (real route) | verified | **untested (app)** |
+| Codex | `examples/codex-mcp.toml` (`~/.codex/config.toml`; statically validated) | verified (shared transport) | verified | verified | verified (real route) | verified | **untested (app)** |
+| VS Code (Copilot MCP) | `examples/vscode-mcp.json` (run by `ide-examples.test.mjs`) | verified (shared transport) | verified | verified | verified (real route) | verified | **untested (app)** |
+
+"Shared transport" means the same bridge and `/mcp` code path the parity test executes. The IDE's own UI, config parser and model loop were **not** run in this pass. Untested is not supported.
+
+### Copyable recipes
+
+All recipes carry only a base URL and the checkout-relative bridge path — never a token or pairing code. Pair at runtime with `hosted_pair_redeem` using the one-use code shown by the browser studio (or `hosted_pair_request` + browser approval).
+
+**Generic stdio** (works with any MCP host that launches a stdio command):
+
+```powershell
+node tools/studio-hosted/mcp-server.mjs --base-url http://127.0.0.1:3172
+```
+
+On a real hosted server the bridge auto-detects `/api/studio/v1/mcp` and proxies all 32 tools; on a legacy REST-only mock server it falls back to its REST client. `http://127.0.0.1:3172` is a local Studio tab with `AETHER_HOSTED_PAIRING=1`; a hosted deployment uses its `https://` origin.
+
+**Claude Code** — copy `tools/studio-hosted/examples/claude-code-mcp.json` to `.mcp.json` at the repo root:
+
+```json
+{
+  "mcpServers": {
+    "strudel-studio-hosted": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["tools/studio-hosted/mcp-server.mjs", "--base-url", "http://127.0.0.1:3172"]
+    }
+  }
+}
+```
+
+**Codex** — append the block from `tools/studio-hosted/examples/codex-mcp.toml` to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.strudel-studio-hosted]
+command = "node"
+args = ["tools/studio-hosted/mcp-server.mjs", "--base-url", "http://127.0.0.1:3172"]
+```
+
+**Cursor** — copy `tools/studio-hosted/examples/cursor-mcp.json` to `.cursor/mcp.json` and edit the checkout path (the test expands only the known sample root).
+
+**VS Code** — copy `tools/studio-hosted/examples/vscode-mcp.json` to `.vscode/mcp.json` (uses `${workspaceFolder}`).
+
+**ZCode / WorkBuddy / DeepSeek** — use the generic stdio command above in the host's MCP server list, or run the CLI bridge:
+
+```powershell
+node tools/studio-hosted/live-cli.mjs serve-remote http://127.0.0.1:3172 --port 3859
+node tools/studio-hosted/live-cli.mjs --port 3859 call --tool hosted_studio_hud --args "{\"beatPhase\":0.25}"
+```
+
+**CLI aliases** (`hud`, `crate`, `preview`, `deck`, `bundle`, `cue-replace`, `cue-cancel`, `timeline`) and copyable arguments are in `tools/studio-hosted/examples/v14-cli.md`, `v14-tool-calls.json`, `v14-bundle-args.json` and `v14-deck-args.json`.
+
+### Scopes and safety
+
+- `read`: project, HUD, take status, crate browse, private preview. `draft`: stage drafts for review. `perform`: cue replace/cancel. `control`: opt-in Performer mode (requires `read + draft`, 5–60 min, revocable; Stop AI/Esc keeps audio playing) for `hosted_deck_perform` and `hosted_bundle_schedule`.
+- A cue replace/cancel inside the last **50 ms** before the target bar returns `cue_locked` and leaves the original cue untouched. Retrying with the same `idempotencyKey` returns the same receipt; a different payload returns `request_conflict`.
+- `hosted_cue_preview` is an isolated prelisten descriptor (`masterBleed: false`); it never schedules a command or touches the master.
+
+### Evidence commands
+
+```powershell
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 25/25 (W1 8 + W2 17; 24/24 at DS-CH2 acceptance)
+npx tsx --test --test-force-exit test_studio_hosted_mcp.ts                        # 7/7 (32 tools)
+npx tsx --test --test-force-exit test_studio_hosted_v12.ts                        # 14/14
+node --test "tools/studio-hosted/tests/*.test.mjs"                                # 104: 99 pass, 5 skipped, 0 fail
+npx tsc --noEmit                                                                  # 0 errors
+```
+
+### Not tested here
+
+- Real ZCode, WorkBuddy, DeepSeek, Cursor, Claude Code, Codex or VS Code app sessions (no app UI/config parser/model loop was launched). Untested = not supported.
+- `hosted_take_control` is covered over HTTP MCP (receipt, delivery, ack → `applied`, `control` scope) and the CLI `take-control` alias; the real browser Performer UI was not launched.
+- Real browser championship runs, real Demucs/generative engines, and per-IDE model loops.
+- `SegmentedLatencyBreakdown` is computed by `live-cli timeline` from a take log; it is not embedded in tool receipts.

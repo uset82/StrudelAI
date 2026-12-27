@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
 import type { StudioDirectAck, StudioPairingDraft } from '../browser-pairing-types';
+import type { CommandUpdateItemResult, ControllerOwnershipView } from '@/lib/dj/dj4Contracts';
 import type {
     HostedCommandStatusV12,
     HostedCommandV12,
@@ -247,6 +248,30 @@ export interface HostedCommandAckResult {
     accepted: boolean;
 }
 
+/**
+ * DJ4.08: How ready the browser's audio engine reports itself for a reconnect.
+ * Inferred from `takeStatus` until the snapshot schema carries an explicit readiness field.
+ */
+export type HostedSampleReadiness = 'ready' | 'warming' | 'degraded' | 'unknown';
+
+/** DJ4.08: Reconnect state exposed on every owner sync so a controller knows where it may safely land a move. */
+export interface HostedReconnectState {
+    /** Current musical bar from the latest take status (0 when no take has been reported). */
+    bar: number;
+    /** 1-based beat inside the bar. */
+    beat: number;
+    bpm: number;
+    meter: string;
+    /** Earliest bar a move scheduled now can safely target (at least `leadTimeMs` away). */
+    nextSafeBar: number;
+    /** Fixed lead the browser needs to receive, ack and schedule a move. */
+    leadTimeMs: number;
+    /** Meter- and tempo-aware lead in bars: `nextSafeBar - bar`. */
+    leadTimeBars: number;
+    sampleReadiness: HostedSampleReadiness;
+    controllerState: ControllerOwnershipView['state'];
+}
+
 export interface HostedSyncResult {
     paired: boolean;
     pending: HostedPairingPendingItem | null;
@@ -262,6 +287,18 @@ export interface HostedSyncResult {
     commands?: HostedDeliveredCommand[];
     commandAckResult?: HostedCommandAckResult;
     commandAckResults?: HostedCommandAckResult[];
+    /**
+     * DJ4.07–08: Per-item outcome of every `commandUpdate` / `commandUpdates` receipt.
+     * A rejected receipt is reported here (HTTP 200) and never blocks lease renewal or other items.
+     */
+    commandUpdateResults?: CommandUpdateItemResult[];
+    /** DJ4.08: Reconnect state for the latest snapshot (also mirrored flat below for simple consumers). */
+    reconnect?: HostedReconnectState;
+    nextSafeBar?: number;
+    leadTimeMs?: number;
+    leadTimeBars?: number;
+    sampleReadiness?: HostedSampleReadiness;
+    controllerState?: ControllerOwnershipView['state'];
 }
 
 export interface HostedRevokeResult {

@@ -26,6 +26,95 @@ export const browserUrl = (url: string) => /,|%2C/i.test(url)
 const vcsl = (rel: string) => browserUrl(VCSL_BASE + rel);
 const localRock = (rel: string) => ROCK_LOCAL_BASE + rel;
 
+/**
+ * DJ4.18: The 22 VCSL pack banks whose sample paths contain a comma (e.g. "Kalimba, Kenya").
+ * Chrome/Edge can refuse raw GitHub responses for those paths with
+ * `ERR_RESPONSE_HEADERS_MULTIPLE_CONTENT_DISPOSITION`; `browserUrl` moves them to jsDelivr, which
+ * serves clean headers. If that mirror also fails, the loader falls back to a CC0 recording whose
+ * path has no comma at all (same instrument family where VCSL has one, otherwise the local CC0 kit).
+ */
+export const VCSL_COMMA_TOKENS = [
+    'snare_modern', 'snare_hi', 'snare_low', 'snare_rim',
+    'ocarina_small_stacc', 'ocarina_small', 'ocarina', 'ocarina_vib', 'trainwhistle',
+    'kawai', 'steinway', 'psaltery_pluck', 'psaltery_spiccato', 'psaltery_bow',
+    'handbells', 'kalimba', 'kalimba2', 'kalimba3', 'kalimba4', 'kalimba5',
+    'shaker_large', 'shaker_small',
+] as const;
+
+const CLEAN_PIANO = vcsl('Electrophones/TX81Z/Piano%201/Piano%201_C0_vl3.wav');
+const CLEAN_HARP = vcsl('Chordophones/Composite Chordophones/Concert Harp/KSHarp_A2_mf1.wav');
+const CLEAN_STRUMSTICK = vcsl('Chordophones/Composite%20Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_D2_vl3_rr1.wav');
+const CLEAN_FOLKHARP = vcsl('Chordophones/Composite%20Chordophones/Folk%20Harp/EWHarp_Normal_A%231_v3_RR1.wav');
+const CLEAN_HANDCHIMES = vcsl('Idiophones/Struck%20Idiophones/Hand%20Chimes/sus_A%233_r01_main.wav');
+const CLEAN_BALAFON = vcsl('Idiophones/Struck%20Idiophones/Balafon/Traditional%20Mallet/EthnicXylo_tradM_C%233_vl3_rr1_Mid.wav');
+const CLEAN_SOPRANO = vcsl('Aerophones/Edge-blown%20Aerophones/Baroque%20Soprano%20Recorder/Sustain/SopRecorder_Sus_A%234_rr1_Main.wav');
+const CLEAN_ALTO = vcsl('Aerophones/Edge-blown%20Aerophones/Baroque%20Alto%20Recorder/Sustain/AltRecorder_Sus_A%233_rr1_Main.wav');
+const CLEAN_BALLWHISTLE = vcsl('Aerophones/Edge-blown%20Aerophones/Ball%20Whistle/Main_BallWhistle_Long-001.wav');
+const CLEAN_CLAVE = vcsl('Idiophones/Struck%20Idiophones/Claves/Claves1_Hit_v1_rr1_Mid.wav');
+const CLEAN_CABASA = vcsl('Idiophones/Struck%20Idiophones/Cabasa/Cabasa1_Hit_rr1_Mid.wav');
+
+/** Clean-filename CC0 fallback recordings per comma-blocked VCSL bank (also used for `vcsl_sd` / `vcsl_rim`). */
+export const CLEAN_FILENAME_FALLBACKS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+    snare_modern: [localRock('snare-accent-1.wav'), localRock('snare-accent-2.wav')],
+    snare_hi: [localRock('snare-soft-1.wav'), localRock('snare-accent-1.wav')],
+    snare_low: [localRock('snare-soft-2.wav'), localRock('snare-soft-1.wav')],
+    snare_rim: [CLEAN_CLAVE],
+    ocarina_small_stacc: [CLEAN_SOPRANO],
+    ocarina_small: [CLEAN_SOPRANO],
+    ocarina: [CLEAN_ALTO],
+    ocarina_vib: [CLEAN_ALTO],
+    trainwhistle: [CLEAN_BALLWHISTLE],
+    kawai: [CLEAN_PIANO],
+    steinway: [CLEAN_PIANO],
+    psaltery_pluck: [CLEAN_HARP],
+    psaltery_spiccato: [CLEAN_STRUMSTICK],
+    psaltery_bow: [CLEAN_FOLKHARP],
+    handbells: [CLEAN_HANDCHIMES],
+    kalimba: [CLEAN_BALAFON],
+    kalimba2: [CLEAN_BALAFON],
+    kalimba3: [CLEAN_BALAFON],
+    kalimba4: [CLEAN_BALAFON],
+    kalimba5: [CLEAN_BALAFON],
+    shaker_large: [CLEAN_CABASA],
+    shaker_small: [CLEAN_CABASA],
+});
+
+/**
+ * Clean-path VCSL pack token of the same instrument family, used to build a pitch-matched
+ * clean-filename fallback for tuned instruments (e.g. `steinway` -> `piano1`).
+ */
+export const CLEAN_FILENAME_FALLBACK_TOKEN: Readonly<Record<string, string>> = Object.freeze({
+    snare_rim: 'clave',
+    ocarina_small_stacc: 'recorder_soprano_sus',
+    ocarina_small: 'recorder_soprano_sus',
+    ocarina: 'recorder_alto_sus',
+    ocarina_vib: 'recorder_alto_sus',
+    trainwhistle: 'ballwhistle',
+    kawai: 'piano1',
+    steinway: 'piano1',
+    psaltery_pluck: 'harp',
+    psaltery_spiccato: 'strumstick',
+    psaltery_bow: 'folkharp',
+    handbells: 'handchimes',
+    kalimba: 'balafon',
+    kalimba2: 'balafon',
+    kalimba3: 'balafon',
+    kalimba4: 'balafon',
+    kalimba5: 'balafon',
+    shaker_large: 'cabasa',
+    shaker_small: 'cabasa',
+});
+
+/** True when a URL path contains a comma (literal or percent-encoded). */
+export const hasCommaPath = (url: string) => /,|%2C/i.test(url);
+
+/** DJ4.18: clean-filename CC0 fallback recordings for a comma-blocked token (`vcsl_sd` / `vcsl_rim` included). */
+export function cleanFilenameFallback(token: string): readonly string[] {
+    const key = token.toLowerCase().replace(/^vcsl_/, '');
+    const alias = key === 'sd' ? 'snare_modern' : key === 'rim' ? 'snare_rim' : key;
+    return CLEAN_FILENAME_FALLBACKS[key] ?? CLEAN_FILENAME_FALLBACKS[alias] ?? [];
+}
+
 export type DrumVoiceSlot = 'bd' | 'sd' | 'cp' | 'hh' | 'oh' | 'rim' | 'lt' | 'mt' | 'ht' | 'cb' | 'rd' | 'perc';
 
 export type DrumKitId =

@@ -1,0 +1,245 @@
+{
+  "id": "championship-r1-perfect-set",
+  "name": "AI DJ World Championship — Round 1: Perfect Set (64 bars)",
+  "rubric": "championship-v1",
+  "rubricVersion": "championship-v1.0",
+  "round": "perfect_set",
+  "mode": "performer",
+  "performerMinutes": 15,
+  "prepBudgetSec": 900,
+  "rehearseBeforeStart": true,
+  "bars": 64,
+  "bpm": 124,
+  "key": "F minor",
+  "tailSeconds": 2,
+  "maxLateQueries": 4,
+  "creativePrompt": "Round 1 — Perfect Set. Perform a 2-minute (64-bar) peak-time set in F minor starting at 124 BPM, built from the shared CC0 crate and live Strudel edits. Open warm, build through a filtered transition, peak with a tempo lift, break down, and resolve cleanly. Every planned cue must land on its bar, the master must stay below -1 dBFS with zero dropouts, and the set must use at least four distinct transition families with audible sub-bass movement between sections.",
+  "sectionsText": "1 Velvet Intro\n9 Sleighbell Groove\n17 Cathedral Build\n25 Yuletide Peak Drop\n41 Snowfall Breakdown\n49 Final Encore\n57 Velvet Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4, shaker*8]\").duck(\"bass\").gain(0.66),\n  // BASS\n  note(\"f1 ~ f1 ab1 c2 ~ bb1 ab1\").s(\"synth_bass\").lpf(340).gain(0.56),\n  // MELODY\n  note(\"<[f3 ab3 c4 eb4] [db3 f3 ab3 c4]>\").s(\"epiano\").lpf(1600).room(0.32).gain(0.38),\n  // VOICE\n  silence,\n  // FX\n  s(\"gm_tinkle_bell*4\").gain(0.18).room(0.5)\n)",
+  "performerMoves": [
+    {
+      "waitUntilBar": 2,
+      "label": "Opening Groove & Cathedral Build Arc",
+      "moves": [
+        {
+          "targetBar": 9,
+          "label": "Sleighbell Deep Groove",
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [~ RolandTR909_oh]*4, tamb*8]\").duck(\"bass\").gain(0.68)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"f1 f1 ab1 c2 db2 c2 bb1 ab1\").s(\"synth_bass\").lpf(480).gain(0.6)"
+            },
+            {
+              "trackId": "melody",
+              "source": "note(\"f4 ab4 c5 eb5 c5 ab4 g4 f4\").s(\"epiano\").lpf(2100).delay(0.22).gain(0.4)"
+            }
+          ]
+        },
+        {
+          "targetBar": 17,
+          "label": "Cathedral Choir & Celesta Build",
+          "macro": "bass_swap_cut",
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[~ RolandTR909_cp ~ RolandTR909_cp, [~ RolandTR909_oh]*4, tamb*8]\").gain(0.52)"
+            },
+            {
+              "trackId": "melody",
+              "source": "note(\"c5 eb5 f5 ab5 g5 f5 eb5 c5\").s(\"celesta\").room(0.48).delay(0.3).gain(0.4)"
+            },
+            {
+              "trackId": "voice",
+              "source": "note(\"<f4 ab4 c5 eb5>\").s(\"choir\").room(0.6).gain(0.32)"
+            },
+            {
+              "trackId": "fx",
+              "source": "s(\"[gm_tinkle_bell*8, ~ ~ ~ crash]\").room(0.55).gain(0.18)"
+            }
+          ]
+        },
+        {
+          "targetBar": 21,
+          "macro": "master_lpf_riser_4b"
+        },
+        {
+          "targetBar": 24,
+          "macro": "dub_echo_throw"
+        },
+        {
+          "targetBar": 24,
+          "macro": "pre_drop_cut_2b"
+        }
+      ]
+    },
+    {
+      "waitUntilBar": 12,
+      "label": "Yuletide Peak Drop & Tempo Lift",
+      "moves": [
+        {
+          "targetBar": 25,
+          "label": "Yuletide Peak Drop",
+          "bpm": 126,
+          "bpmBars": 4,
+          "macro": "bass_sub_slam",
+          "anyway": true,
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [RolandTR909_hh RolandTR909_oh]*4, tamb*8]\").duck(\"bass\").gain(0.72)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"f1 f2 ab1 c2 db2 c2 bb1 g1\").s(\"gm_synth_bass_2\").lpf(720).gain(0.66)"
+            },
+            {
+              "trackId": "melody",
+              "source": "note(\"f4 ab4 c5 f5 eb5 c5 bb4 ab4\").s(\"gm_percussive_organ\").lpf(2600).room(0.3).gain(0.42)"
+            },
+            {
+              "trackId": "voice",
+              "source": "note(\"<[f4 c5] [db4 ab4] [eb4 bb4] [c4 g4]>\").s(\"gm_voice_oohs\").room(0.5).gain(0.32)"
+            }
+          ]
+        },
+        {
+          "targetBar": 40,
+          "macro": "drum_stutter_fill_2b"
+        }
+      ]
+    },
+    {
+      "waitUntilBar": 28,
+      "label": "Snowfall Breakdown to Final Encore & Outro",
+      "moves": [
+        {
+          "targetBar": 41,
+          "label": "Snowfall Breakdown",
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[shaker*8, ~ rim ~ rim]\").gain(0.44)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"f1 ~ ~ c2 db2 ~ ~ c2\").s(\"sine\").lpf(260).gain(0.48)"
+            },
+            {
+              "trackId": "melody",
+              "source": "note(\"c5 ab4 f4 eb4 f4 ab4 c5 eb5\").s(\"celesta\").room(0.55).delay(0.35).gain(0.4)"
+            }
+          ]
+        },
+        {
+          "targetBar": 48,
+          "macro": "pre_drop_cut_1b"
+        },
+        {
+          "targetBar": 49,
+          "label": "Final Encore Groove",
+          "bpm": 124,
+          "bpmBars": 4,
+          "anyway": true,
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [~ RolandTR909_oh]*4, shaker*8]\").duck(\"bass\").gain(0.7)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"f1 f1 ab1 c2 db2 c2 bb1 ab1\").s(\"synth_bass\").lpf(540).gain(0.62)"
+            },
+            {
+              "trackId": "melody",
+              "source": "note(\"f4 ab4 c5 eb5 f5 eb5 c5 ab4\").s(\"vibraphone\").room(0.4).gain(0.4)"
+            }
+          ]
+        },
+        {
+          "targetBar": 57,
+          "label": "Velvet Outro Fade",
+          "ramps": [
+            {
+              "trackId": "melody",
+              "from": 0.85,
+              "durationBars": 6
+            },
+            {
+              "trackId": "voice",
+              "from": 0.7,
+              "durationBars": 6
+            }
+          ],
+          "operations": [
+            {
+              "type": "set_gain",
+              "trackId": "melody",
+              "gain": 0.25
+            },
+            {
+              "type": "set_gain",
+              "trackId": "voice",
+              "gain": 0.15
+            }
+          ],
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, shaker*4]\").duck(\"bass\").gain(0.56)"
+            },
+            {
+              "trackId": "fx",
+              "source": "s(\"gm_tinkle_bell*2\").room(0.6).gain(0.16)"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "crate": {
+    "crateId": "season1-cc0",
+    "manifest": "bench/live-dj/crates/season1-cc0/crate.json",
+    "manifestSha256": "7dcafd034b5dcd3be2e4719aada3abb0d2c269536f4728a7661dc7bf6ed73507",
+    "frozenRound": "bench/live-dj/crates/season1-cc0/frozen/season1-r1.json",
+    "frozenManifestSha256": "d4f1bfa6f95ac0bd6cff56884de721ee8f0e29943e0a0142b17e30399e81e85b",
+    "license": "CC0-1.0",
+    "trackIds": [
+      "trk_fd53f75d4739174d",
+      "trk_89ad371dbc743c05",
+      "trk_354d440b3ea41dbe",
+      "trk_6387bd825f9c0231"
+    ],
+    "stems": [
+      "drums",
+      "bass",
+      "vocals",
+      "other"
+    ]
+  },
+  "championship": {
+    "roundIndex": 1,
+    "roundId": "perfect_set",
+    "weights": {
+      "listening": 0.7,
+      "technical": 0.3
+    },
+    "cleanRoom": true,
+    "blindJudging": true,
+    "plannedCues": 10,
+    "transitionFamilyMinimum": 2,
+    "subBassDynamicsRequired": true
+  },
+  "acceptance": {
+    "minAppliedOnBar": 10,
+    "plannedCues": 10,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1,
+    "maxDropouts": 0,
+    "minActiveStems": 4,
+    "minTransitionFamilies": 2
+  }
+}

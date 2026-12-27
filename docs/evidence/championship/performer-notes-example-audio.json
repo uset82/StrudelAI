@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "takeId": "championship-r1-perfect-set-example",
+  "measurementPoint": "live_master_post_limiter",
+  "observations": [
+    { "requestId": "req_33", "intendedBar": 33, "heard": true, "actualBar": 33, "atMs": 60000, "peakDbfs": -1.11, "dropouts": 0 },
+    { "requestId": "req_21", "intendedBar": 21, "heard": false, "actualBar": null, "atMs": null, "peakDbfs": null, "dropouts": null }
+  ]
+}

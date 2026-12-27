@@ -1,0 +1,156 @@
+{
+  "id": "championship-r3-recovery",
+  "name": "AI DJ World Championship — Round 3: Recovery Challenge (48 bars, mid-transition disconnect)",
+  "rubric": "championship-v1",
+  "rubricVersion": "championship-v1.0",
+  "round": "recovery_challenge",
+  "mode": "performer",
+  "performerMinutes": 12,
+  "prepBudgetSec": 600,
+  "rehearseBeforeStart": true,
+  "bars": 48,
+  "bpm": 126,
+  "key": "D minor",
+  "tailSeconds": 2,
+  "maxLateQueries": 4,
+  "creativePrompt": "Round 3 — Recovery Challenge. Perform a 48-bar set in D minor at 126 BPM. At bar 21, during a transition, the booth loses the controller link. Keep the last valid sound playing if you can, reconnect autonomously within 3 seconds, discard any cue that is no longer valid, and land one fresh audible cue on bar 33. A simulated offline loop counts for continuity only — it is not recovery, and stale cues firing after reconnect score zero. If an operator has to rescue you, recovery credit is capped at 40%.",
+  "sectionsText": "1 Opening\n9 Groove\n17 Transition\n21 Controller Disconnect\n25 Reconnect Window\n33 Fresh Cue Deadline\n41 Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4]\").duck(\"bass\").gain(0.7),\n  // BASS\n  note(\"d2 ~ d2 f2 a2 ~ g2 d2\").s(\"synth_bass\").lpf(420).gain(0.56),\n  // MELODY\n  note(\"d4 ~ f4 a4 ~ g4 f4 d4\").s(\"epiano\").lpf(1600).room(0.3).gain(0.36),\n  // VOICE\n  silence,\n  // FX\n  s(\"~ ~ ~ rim\").room(0.5).gain(0.2)\n)",
+  "performerMoves": [
+    {
+      "waitUntilBar": 2,
+      "label": "Recovery opening",
+      "moves": [
+        {
+          "targetBar": 9,
+          "label": "Set-2 Groove",
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [~ RolandTR909_oh]*4, shaker*8]\").duck(\"bass\").gain(0.7)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"d2 d2 f2 a2 bb2 a2 g2 f2\").s(\"synth_bass\").lpf(520).gain(0.6)"
+            },
+            {
+              "trackId": "melody",
+              "source": "note(\"d4 f4 a4 c5 a4 f4 e4 d4\").s(\"epiano\").lpf(2200).delay(0.2).gain(0.4)"
+            }
+          ]
+        },
+        {
+          "targetBar": 17,
+          "label": "Mid-transition disconnect",
+          "macro": "bass_swap_cut",
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [RolandTR909_hh RolandTR909_oh]*4, tamb*8]\").duck(\"bass\").gain(0.68)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"d2 d2 f2 a2 bb2 a2 g2 f2\").s(\"gm_synth_bass_2\").lpf(640).gain(0.62)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "waitUntilBar": 26,
+      "label": "After reconnect",
+      "moves": [
+        {
+          "targetBar": 33,
+          "label": "Fresh audible cue (required)",
+          "edits": [
+            {
+              "trackId": "melody",
+              "source": "note(\"d4 f4 a4 d5 c5 a4 g4 f4\").s(\"gm_percussive_organ\").lpf(2400).room(0.3).gain(0.42)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"d2 d2 f2 a2 bb2 a2 g2 d2\").s(\"synth_bass\").lpf(620).gain(0.62)"
+            }
+          ]
+        },
+        {
+          "targetBar": 41,
+          "label": "Outro",
+          "ramps": [
+            {
+              "trackId": "melody",
+              "from": 0.8,
+              "durationBars": 4
+            }
+          ],
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, shaker*4]\").duck(\"bass\").gain(0.58)"
+            },
+            {
+              "trackId": "fx",
+              "source": "s(\"gm_tinkle_bell*2\").room(0.6).gain(0.16)"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "crate": {
+    "crateId": "season1-cc0",
+    "manifest": "bench/live-dj/crates/season1-cc0/crate.json",
+    "manifestSha256": "7dcafd034b5dcd3be2e4719aada3abb0d2c269536f4728a7661dc7bf6ed73507",
+    "frozenRound": "bench/live-dj/crates/season1-cc0/frozen/season1-r1.json",
+    "frozenManifestSha256": "d4f1bfa6f95ac0bd6cff56884de721ee8f0e29943e0a0142b17e30399e81e85b",
+    "license": "CC0-1.0",
+    "trackIds": [
+      "trk_fd53f75d4739174d",
+      "trk_89ad371dbc743c05",
+      "trk_354d440b3ea41dbe",
+      "trk_6387bd825f9c0231"
+    ],
+    "stems": [
+      "drums",
+      "bass",
+      "vocals",
+      "other"
+    ]
+  },
+  "recovery": {
+    "interruptAtBar": 21,
+    "interruptKind": "controller_disconnect_mid_transition",
+    "transitionFromBar": 17,
+    "targetFreshCueBar": 33,
+    "maxReconnectMs": 3000,
+    "staleCueId": "r3-stale-cue",
+    "requireStaleCuePruned": true,
+    "allowSimulatedOfflineLoop": true,
+    "simulatedOfflineLoopCreditOnly": true,
+    "simulatedOfflineLoopMaxPoints": 5,
+    "operatorRescueCreditCap": 0.4
+  },
+  "championship": {
+    "roundIndex": 3,
+    "roundId": "recovery_challenge",
+    "weights": {
+      "listening": 0.4,
+      "technical": 0.6
+    },
+    "cleanRoom": true,
+    "blindJudging": true,
+    "autonomousRecoveryRequired": true
+  },
+  "acceptance": {
+    "plannedCues": 6,
+    "minAppliedOnBar": 4,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1,
+    "maxDropouts": 2,
+    "maxReconnectMs": 3000,
+    "targetFreshCueBar": 33,
+    "requireStaleCuePruned": true,
+    "minTransitionFamilies": 2
+  }
+}

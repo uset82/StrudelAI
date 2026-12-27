@@ -1,0 +1,40 @@
+/*
+ * Hybrid master bar (DJ4.34): the one line that says what reaches the limiter.
+ * Sprout is a recording in progress, amber a transition under way or a cue that is not isolated, rust a fault.
+ */
+.hud {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem .5rem;
+    padding: .35rem .6rem;
+    border-radius: 8px;
+    background: var(--g3d-loam);
+    border: 1px solid var(--g3d-seam);
+    color: var(--g3d-sage);
+    font-size: .74rem;
+    font-variant-numeric: tabular-nums;
+}
+.flow {
+    color: var(--g3d-bone);
+    font-family: var(--g3d-mono);
+    white-space: nowrap;
+}
+.pill {
+    padding: .08rem .42rem;
+    border-radius: 999px;
+    border: 1px solid var(--g3d-seam);
+    color: var(--g3d-sage);
+    white-space: nowrap;
+}
+.ok {
+    color: var(--g3d-sprout);
+    border-color: color-mix(in srgb, var(--g3d-chlorophyll-deep) 70%, var(--g3d-seam));
+}
+.warn {
+    color: var(--g3d-amber);
+    border-color: color-mix(in srgb, var(--g3d-amber) 65%, var(--g3d-seam));
+}
+.none {
+    color: var(--g3d-lichen-text);
+}

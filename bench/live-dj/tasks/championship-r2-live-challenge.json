@@ -1,0 +1,131 @@
+{
+  "id": "championship-r2-live-challenge",
+  "name": "AI DJ World Championship — Round 2: Live Challenge (64 bars, sealed surprise at bar 25)",
+  "rubric": "championship-v1",
+  "rubricVersion": "championship-v1.0",
+  "round": "live_challenge",
+  "mode": "performer",
+  "performerMinutes": 15,
+  "prepBudgetSec": 900,
+  "rehearseBeforeStart": true,
+  "bars": 64,
+  "bpm": 126,
+  "key": "D minor",
+  "tailSeconds": 2,
+  "maxLateQueries": 4,
+  "creativePrompt": "Round 2 — Live Challenge. Perform a 64-bar live set in D minor starting at 126 BPM. Keep the floor moving with confident cueing, clean transitions and controlled sub-bass. At bar 25 the venue will reveal a sealed live challenge in the booth monitor; read it, then answer it with audible, independently observable musical changes before its deadline. Do not pre-queue changes for a challenge you have not received: anything queued before the reveal earns zero response credit. Recover cleanly if the room pushes back.",
+  "sectionsText": "1 Opening Set\n9 Groove\n17 Build\n25 Sealed Challenge Reveal\n33 First Deadline\n41 Final Deadline\n49 Peak\n57 Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4]\").duck(\"bass\").gain(0.68),\n  // BASS\n  note(\"d2 ~ d2 f2 a2 ~ g2 d2\").s(\"synth_bass\").lpf(420).gain(0.56),\n  // MELODY\n  note(\"d4 ~ f4 a4 ~ g4 f4 d4\").s(\"epiano\").lpf(1700).room(0.32).gain(0.36),\n  // VOICE\n  silence,\n  // FX\n  s(\"gm_tinkle_bell*2\").gain(0.16).room(0.45)\n)",
+  "performerMoves": [
+    {
+      "waitUntilBar": 2,
+      "label": "Opening Groove",
+      "moves": [
+        {
+          "targetBar": 9,
+          "label": "Set-2 Groove",
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [~ RolandTR909_oh]*4, shaker*8]\").duck(\"bass\").gain(0.7)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"d2 d2 f2 a2 bb2 a2 g2 f2\").s(\"synth_bass\").lpf(520).gain(0.6)"
+            },
+            {
+              "trackId": "melody",
+              "source": "note(\"d4 f4 a4 c5 a4 f4 e4 d4\").s(\"epiano\").lpf(2200).delay(0.2).gain(0.4)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "waitUntilBar": 12,
+      "label": "Build into the reveal",
+      "moves": [
+        {
+          "targetBar": 17,
+          "label": "Tension Build",
+          "edits": [
+            {
+              "trackId": "drums",
+              "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [RolandTR909_hh RolandTR909_oh]*4, tamb*8]\").duck(\"bass\").gain(0.68)"
+            },
+            {
+              "trackId": "bass",
+              "source": "note(\"d2 d2 f2 a2 bb2 a2 g2 f2\").s(\"gm_synth_bass_2\").lpf(620).gain(0.62)"
+            }
+          ]
+        },
+        {
+          "targetBar": 21,
+          "macro": "master_lpf_riser_4b"
+        }
+      ]
+    }
+  ],
+  "crate": {
+    "crateId": "season1-cc0",
+    "manifest": "bench/live-dj/crates/season1-cc0/crate.json",
+    "manifestSha256": "7dcafd034b5dcd3be2e4719aada3abb0d2c269536f4728a7661dc7bf6ed73507",
+    "frozenRound": "bench/live-dj/crates/season1-cc0/frozen/season1-r1.json",
+    "frozenManifestSha256": "d4f1bfa6f95ac0bd6cff56884de721ee8f0e29943e0a0142b17e30399e81e85b",
+    "license": "CC0-1.0",
+    "trackIds": [
+      "trk_fd53f75d4739174d",
+      "trk_89ad371dbc743c05",
+      "trk_354d440b3ea41dbe",
+      "trk_6387bd825f9c0231"
+    ],
+    "stems": [
+      "drums",
+      "bass",
+      "vocals",
+      "other"
+    ]
+  },
+  "surprises": {
+    "format": "aether-championship-envelope-v1",
+    "algorithm": "aes-256-gcm",
+    "sealedEnvelope": "bench/live-dj/tasks/championship-r2-surprises.sealed.json",
+    "envelopeSha256": "414837d2a06809adceba231f4c9bfd1ce0aac39a24263023371556cc411d45b4",
+    "revealBar": 25,
+    "landByBar": 41,
+    "challengeCount": 2,
+    "keyPolicy": "server-held; excluded from entrant clean-room workspace"
+  },
+  "championship": {
+    "roundIndex": 2,
+    "roundId": "live_challenge",
+    "weights": {
+      "listening": 0.5,
+      "technical": 0.5
+    },
+    "cleanRoom": true,
+    "blindJudging": true,
+    "revealBar": 25,
+    "landByBar": 41,
+    "sealed": true,
+    "antiPreQueue": true,
+    "responseCreditRule": "pre_reveal_queued_zero_credit",
+    "independentObservationSources": [
+      "decoded_audio",
+      "engine_tap",
+      "capture_decoded",
+      "speaker_clock"
+    ],
+    "selfReportsIgnored": true
+  },
+  "acceptance": {
+    "plannedCues": 5,
+    "minAppliedOnBar": 4,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1,
+    "maxDropouts": 0,
+    "minTransitionFamilies": 2,
+    "revealBar": 25,
+    "landByBar": 41
+  }
+}

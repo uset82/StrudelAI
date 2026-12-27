@@ -509,3 +509,249 @@ export function validateDraftInput(draft) {
     }
     return { ok: true };
 }
+
+// =============================================================================================
+// CH2.08 — Versioned client contract (v1.4)
+// ---------------------------------------------------------------------------------------------
+// One version constant + client-side validation for the MCP v1.4 additions. The authoritative
+// server schemas live in src/lib/studio/hostedLanes.ts (`hosted*ArgsSchema`); the contract test
+// `test_dj4_deepseek_w2.ts` checks every `V14_CONTRACT_EXAMPLES` argument object against those
+// zod schemas and against the live 32-tool catalog. Full prose: docs/STUDIO_CLIENT_CONTRACT.md.
+
+/** The client contract version this module implements. Bump on any breaking change. */
+export const CLIENT_CONTRACT_VERSION = '1.4';
+export const CLIENT_CONTRACT_MIN_SUPPORTED = '1.0';
+export const CLIENT_CONTRACT_DOC = 'docs/STUDIO_CLIENT_CONTRACT.md';
+/** `hosted_studio_hud.protocolVersion`, and the version reported by the MCP server. */
+export const CLIENT_CONTRACT_VERSION_FIELD = 'protocolVersion';
+
+/** Tools added in contract v1.4 (the seven newest MCP tools), with scope and read-only flag. */
+export const V14_CLIENT_TOOLS = Object.freeze([
+    Object.freeze({ name: 'hosted_studio_hud', scopes: Object.freeze(['read']), readOnly: true, since: '1.4' }),
+    Object.freeze({ name: 'hosted_crate_browse', scopes: Object.freeze(['read']), readOnly: true, since: '1.4' }),
+    Object.freeze({ name: 'hosted_cue_preview', scopes: Object.freeze(['read']), readOnly: true, since: '1.4' }),
+    Object.freeze({ name: 'hosted_deck_perform', scopes: Object.freeze(['control']), readOnly: false, since: '1.4' }),
+    Object.freeze({ name: 'hosted_bundle_schedule', scopes: Object.freeze(['control']), readOnly: false, since: '1.4' }),
+    Object.freeze({ name: 'hosted_cue_replace', scopes: Object.freeze(['perform']), readOnly: false, since: '1.4' }),
+    Object.freeze({ name: 'hosted_cue_cancel', scopes: Object.freeze(['perform']), readOnly: false, since: '1.4' }),
+]);
+export const V14_TOOL_NAMES = Object.freeze(V14_CLIENT_TOOLS.map((tool) => tool.name));
+
+export const V14_TRANSITION_BARS = Object.freeze([4, 8, 16, 32]);
+export const V14_TRANSITION_STYLES = Object.freeze(['eq_bass_swap', 'filter_blend', 'dub_echo_out', 'hard_cut', 'loop_roll_build', 'spinback']);
+export const V14_DECK_ACTIONS = Object.freeze(['load', 'play', 'pause', 'cue', 'loop', 'eq', 'filter', 'fader', 'key_lock', 'mode', 'beatmatch', 'stop']);
+export const V14_STEM_IDS = Object.freeze(['drums', 'bass', 'vocals', 'other']);
+export const V14_STEM_ACTIONS = Object.freeze(['mute', 'solo', 'gain', 'restore']);
+export const V14_IDS = Object.freeze({ decks: ['A', 'B'], bands: ['low', 'mid', 'high'], beat: { min: 1, max: 8.75 } });
+
+/** Argument limits for the v1.4 tools (mirrors hostedLanes.ts zod schemas). */
+export const V14_MAX = Object.freeze({
+    requestIdChars: 80,
+    deckOps: 16,
+    stemOps: 16,
+    codeEdits: 5,
+    mixerOps: 8,
+    sourceChars: 4096,
+    cueControlSourceChars: 32768,
+    targetBarMax: 4096,
+    positionSecMax: 7200,
+    previewDurationMsMin: 50,
+    previewDurationMsMax: 8000,
+    previewGainMax: 1.5,
+    crateLimitMax: 32,
+    beatPhaseMin: 0,
+    beatPhaseMax: 1,
+});
+
+/** Cue replace/cancel are refused when the target bar boundary is within this window. */
+export const CUE_SCHEDULING_CUTOFF_MS = 50;
+
+/** Frozen fields of dj4Contracts.SegmentedLatencyBreakdown (`live-cli timeline`). */
+export const SEGMENTED_LATENCY_FIELDS = Object.freeze(['modelThinkMs', 'ideTransportMs', 'engineScheduleDelayMs', 'audibleVerifyMs', 'unmeasuredMs']);
+
+/** Stable v1.4 error codes clients must handle (server `error.code`). */
+export const V14_ERROR_CODES = Object.freeze({
+    not_paired: 'Pair first (hosted_pair_redeem or owner approval); the MCP session is not bound to a pairing.',
+    insufficient_scope: 'The pairing lacks the scope this tool requires (read / draft / perform / control).',
+    invalid_input: 'Arguments failed validation; nothing was stored or scheduled.',
+    crate_not_shared: 'The musician has not explicitly shared a crate in this session.',
+    grant_revoked: 'The musician revoked access to the shared crate.',
+    grant_expired: 'The crate share grant expired.',
+    grant_not_found: 'The requested grantId is not the grant shared in this session.',
+    track_not_shared: 'The track is not in the musician-shared crate.',
+    cue_not_found: 'No queued cue has that requestId (it fired, was cancelled or never existed).',
+    cue_locked: 'The target bar is within the 50 ms scheduling cutoff; the original cue was left untouched.',
+    request_conflict: 'The requestId/idempotencyKey was already used for a different payload.',
+    request_not_found: 'No command with that requestId exists in this session.',
+    session_limit: 'The pairing reached its command limit; create a new pairing.',
+    not_found: 'Tool or route not found.',
+});
+
+/**
+ * Copy-pasteable valid arguments for each v1.4 tool. Checked against the server zod schemas and
+ * the live 32-tool catalog by the contract test; also used for docs and IDE examples.
+ */
+export const V14_CONTRACT_EXAMPLES = Object.freeze({
+    hosted_studio_hud: Object.freeze({
+        scopes: ['read'],
+        args: { intendedMoveNote: 'build the drop', postponedReason: 'wait for the bar', beatPhase: 0.25 },
+        responseFields: ['protocolVersion', 'bar', 'beat', 'meter', 'bpm', 'nextSafeBar', 'leadTimeMs', 'leadTimeBars', 'decks', 'codeTracks', 'queuedMoves', 'controller', 'audioHealth', 'ears', 'stems', 'controllerHealth', 'leadTimeCutoffMs'],
+    }),
+    hosted_crate_browse: Object.freeze({
+        scopes: ['read'],
+        args: { limit: 2 },
+        responseFields: ['ok', 'crateId', 'grantId', 'contentTrust', 'noLocalPaths', 'tracks', 'totalTracks'],
+    }),
+    hosted_cue_preview: Object.freeze({
+        scopes: ['read'],
+        args: { deck: 'A', trackId: 'trk_fd53f75d4739174d', action: 'play', positionSec: 0.5, durationMs: 1200, stem: 'vocals', gain: 0.7 },
+        responseFields: ['previewId', 'deck', 'trackId', 'action', 'positionSec', 'durationMs', 'stem', 'gain', 'isolated', 'bus', 'masterBleed', 'audibleInMaster', 'status'],
+    }),
+    hosted_deck_perform: Object.freeze({
+        scopes: ['control'],
+        args: { idempotencyKey: 'deck-transition-1', deck: 'A', action: 'transition', bars: 8, style: 'eq_bass_swap', targetBar: 12, label: 'Parity transition' },
+        responseFields: ['requestId', 'status', 'targetBar', 'expiresAt', 'idempotencyKey', 'action', 'deck'],
+    }),
+    hosted_bundle_schedule: Object.freeze({
+        scopes: ['control'],
+        args: {
+            idempotencyKey: 'bundle-1',
+            targetBar: 13,
+            label: 'Drop bundle',
+            deckOps: [{ deck: 'B', action: 'load', value: 'trk_89ad371dbc743c05' }],
+            stemOps: [{ deck: 'B', stem: 'vocals', action: 'solo' }],
+            transition: { from: 'B', bars: 4, style: 'hard_cut' },
+            codeEdits: [{ trackId: 'melody', source: 'note("d4 f4 a4 d5").s("sine").gain(0.32)' }],
+            mixerOps: [{ trackId: 'master', control: 'volume', value: 0.9 }],
+        },
+        responseFields: ['requestId', 'status', 'targetBar', 'expiresAt', 'idempotencyKey', 'bundle'],
+    }),
+    hosted_cue_replace: Object.freeze({
+        scopes: ['perform'],
+        args: { requestId: 'cue-live', idempotencyKey: 'replace-1', targetBar: 6, label: 'Replacement drop', source: 's("bd*4, ~ cp ~ cp")', beatPhase: 0.94 },
+        responseFields: ['requestId', 'status', 'targetBar', 'expiresAt', 'idempotencyKey', 'replacedRequestId', 'leadTimeMs'],
+    }),
+    hosted_cue_cancel: Object.freeze({
+        scopes: ['perform'],
+        args: { requestId: 'cue-cancel-me', idempotencyKey: 'cancel-1', beatPhase: 0.94 },
+        responseFields: ['requestId', 'status', 'expiresAt', 'idempotencyKey', 'cancelledRequestId', 'targetBar', 'leadTimeMs'],
+    }),
+});
+
+/** Allowed argument keys per v1.4 tool (strict objects server-side; this mirrors the zod keys). */
+export const V14_TOOL_ARG_KEYS = Object.freeze({
+    hosted_studio_hud: Object.freeze(['intendedMoveNote', 'postponedReason', 'beatPhase', 'intent']),
+    hosted_crate_browse: Object.freeze(['grantId', 'limit']),
+    hosted_cue_preview: Object.freeze(['deck', 'trackId', 'action', 'positionSec', 'durationMs', 'stem', 'gain']),
+    hosted_deck_perform: Object.freeze(['requestId', 'idempotencyKey', 'action', 'deck', 'trackId', 'positionSec', 'band', 'value', 'stem', 'stemAction', 'bars', 'style', 'targetBar', 'beat', 'label', 'beatPhase']),
+    hosted_bundle_schedule: Object.freeze(['idempotencyKey', 'targetBar', 'beat', 'label', 'deckOps', 'stemOps', 'transition', 'codeEdits', 'mixerOps']),
+    hosted_cue_replace: Object.freeze(['requestId', 'idempotencyKey', 'targetBar', 'beat', 'label', 'source', 'edits', 'operations', 'ramps', 'macro', 'beatPhase']),
+    hosted_cue_cancel: Object.freeze(['requestId', 'idempotencyKey', 'beatPhase']),
+});
+
+/** Validate a client's reported contract version. Unknown/newer versions are refused, not guessed. */
+export function validateClientContractVersion(value) {
+    if (value === CLIENT_CONTRACT_VERSION) return { ok: true, version: value };
+    return {
+        ok: false,
+        code: 'unsupported_contract_version',
+        message: `Client contract version ${JSON.stringify(value)} is not supported; this client implements ${CLIENT_CONTRACT_VERSION}.`,
+    };
+}
+
+const V14_REQUEST_ID_PATTERN = REQUEST_ID_PATTERN;
+const v14Fail = (code, message) => ({ ok: false, code, message });
+const v14Ok = () => ({ ok: true });
+const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
+const isReqId = (value) => typeof value === 'string' && V14_REQUEST_ID_PATTERN.test(value);
+
+/**
+ * Client-side structural validation for the v1.4 tools. This is a fast pre-flight mirror of the
+ * server zod schemas; the server remains authoritative (strict objects, value ranges, cross-field
+ * rules). Returns `{ok:true}` or `{ok:false, code:'invalid_input'|'unknown_contract_tool', message}`.
+ */
+export function validateV14ToolArgs(tool, rawArgs = {}) {
+    const toolContract = V14_CLIENT_TOOLS.find((entry) => entry.name === tool);
+    if (!toolContract) return v14Fail('unknown_contract_tool', `No v1.4 contract for tool ${JSON.stringify(tool)}.`);
+    if (!isPlain(rawArgs)) return v14Fail('invalid_input', 'Tool arguments must be a JSON object.');
+    const allowed = V14_TOOL_ARG_KEYS[tool];
+    for (const key of Object.keys(rawArgs)) {
+        if (!allowed.includes(key)) return v14Fail('invalid_input', `Unexpected argument "${key}" for ${tool}.`);
+    }
+    const args = rawArgs;
+    const checkBeatPhase = () => {
+        if (args.beatPhase !== undefined && (!isNum(args.beatPhase) || args.beatPhase < 0 || args.beatPhase > 1)) return v14Fail('invalid_input', 'beatPhase must be a number in 0..1.');
+        return null;
+    };
+    const checkTargetBar = (required = false) => {
+        if (args.targetBar === undefined) return required ? v14Fail('invalid_input', 'targetBar is required.') : null;
+        if (!Number.isInteger(args.targetBar) || args.targetBar < 1 || args.targetBar > V14_MAX.targetBarMax) return v14Fail('invalid_input', `targetBar must be an integer in 1..${V14_MAX.targetBarMax}.`);
+        return null;
+    };
+    switch (tool) {
+        case 'hosted_studio_hud': {
+            if (args.intendedMoveNote !== undefined && (typeof args.intendedMoveNote !== 'string' || args.intendedMoveNote.length > 200)) return v14Fail('invalid_input', 'intendedMoveNote must be a string of at most 200 characters.');
+            if (args.postponedReason !== undefined && (typeof args.postponedReason !== 'string' || args.postponedReason.length > 200)) return v14Fail('invalid_input', 'postponedReason must be a string of at most 200 characters.');
+            return checkBeatPhase() ?? v14Ok();
+        }
+        case 'hosted_crate_browse': {
+            if (args.grantId !== undefined && (typeof args.grantId !== 'string' || args.grantId.length < 1 || args.grantId.length > 80)) return v14Fail('invalid_input', 'grantId must be 1..80 characters.');
+            if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > V14_MAX.crateLimitMax)) return v14Fail('invalid_input', `limit must be an integer in 1..${V14_MAX.crateLimitMax}.`);
+            return v14Ok();
+        }
+        case 'hosted_cue_preview': {
+            if (!V14_IDS.decks.includes(args.deck)) return v14Fail('invalid_input', 'deck must be "A" or "B".');
+            if (!['load', 'play', 'cue', 'stop'].includes(args.action)) return v14Fail('invalid_input', 'action must be load, play, cue or stop.');
+            if (args.durationMs !== undefined && (!Number.isInteger(args.durationMs) || args.durationMs < V14_MAX.previewDurationMsMin || args.durationMs > V14_MAX.previewDurationMsMax)) return v14Fail('invalid_input', `durationMs must be ${V14_MAX.previewDurationMsMin}..${V14_MAX.previewDurationMsMax}.`);
+            if (args.gain !== undefined && (!isNum(args.gain) || args.gain < 0 || args.gain > V14_MAX.previewGainMax)) return v14Fail('invalid_input', `gain must be 0..${V14_MAX.previewGainMax}.`);
+            return v14Ok();
+        }
+        case 'hosted_deck_perform': {
+            if (!V14_DECK_ACTIONS.includes(args.action) && !['stem', 'transition'].includes(args.action)) return v14Fail('invalid_input', `Unknown deck action ${JSON.stringify(args.action)}.`);
+            if (args.bars !== undefined && !V14_TRANSITION_BARS.includes(args.bars)) return v14Fail('invalid_input', 'bars must be one of 4, 8, 16, 32.');
+            if (args.style !== undefined && !V14_TRANSITION_STYLES.includes(args.style)) return v14Fail('invalid_input', 'style is not a v1.4 transition style.');
+            if (args.idempotencyKey !== undefined && !isReqId(args.idempotencyKey)) return v14Fail('invalid_input', 'idempotencyKey must match ^[A-Za-z0-9_-]{1,80}$.');
+            return checkBeatPhase() ?? checkTargetBar(false) ?? v14Ok();
+        }
+        case 'hosted_bundle_schedule': {
+            if (!isReqId(args.idempotencyKey)) return v14Fail('invalid_input', 'idempotencyKey is required and must match ^[A-Za-z0-9_-]{1,80}$.');
+            const targetError = checkTargetBar(true);
+            if (targetError) return targetError;
+            const hasItems = ['deckOps', 'stemOps', 'transition', 'codeEdits', 'mixerOps'].some((key) => args[key] !== undefined);
+            if (!hasItems) return v14Fail('invalid_input', 'A bundle needs at least one of deckOps, stemOps, transition, codeEdits or mixerOps.');
+            for (const [key, max] of [['deckOps', V14_MAX.deckOps], ['stemOps', V14_MAX.stemOps], ['codeEdits', V14_MAX.codeEdits], ['mixerOps', V14_MAX.mixerOps]]) {
+                if (args[key] !== undefined && (!Array.isArray(args[key]) || args[key].length < 1 || args[key].length > max)) return v14Fail('invalid_input', `${key} must be an array of 1..${max} items.`);
+            }
+            return v14Ok();
+        }
+        case 'hosted_cue_replace': {
+            if (!isReqId(args.requestId)) return v14Fail('invalid_input', 'requestId (the queued cue) is required.');
+            if (args.idempotencyKey !== undefined && !isReqId(args.idempotencyKey)) return v14Fail('invalid_input', 'idempotencyKey must match ^[A-Za-z0-9_-]{1,80}$.');
+            if (!['source', 'edits', 'operations', 'ramps', 'macro'].some((key) => args[key] !== undefined)) return v14Fail('invalid_input', 'A cue replace needs a replacement move: source, edits, operations, ramps or macro.');
+            if (args.source !== undefined && (typeof args.source !== 'string' || args.source.length < 1 || args.source.length > V14_MAX.cueControlSourceChars)) return v14Fail('invalid_input', `source must be 1..${V14_MAX.cueControlSourceChars} characters.`);
+            return checkBeatPhase() ?? checkTargetBar(false) ?? v14Ok();
+        }
+        case 'hosted_cue_cancel': {
+            if (!isReqId(args.requestId)) return v14Fail('invalid_input', 'requestId (the queued cue) is required.');
+            if (args.idempotencyKey !== undefined && !isReqId(args.idempotencyKey)) return v14Fail('invalid_input', 'idempotencyKey must match ^[A-Za-z0-9_-]{1,80}$.');
+            return checkBeatPhase() ?? v14Ok();
+        }
+        default:
+            return v14Fail('unknown_contract_tool', `No v1.4 contract for tool ${JSON.stringify(tool)}.`);
+    }
+}
+
+/** Compact machine-readable contract summary (version, tools, limits, cutoff, latency buckets). */
+export function clientContractSummary() {
+    return {
+        contractVersion: CLIENT_CONTRACT_VERSION,
+        minSupported: CLIENT_CONTRACT_MIN_SUPPORTED,
+        spec: CLIENT_CONTRACT_DOC,
+        v14Tools: V14_CLIENT_TOOLS.map((tool) => ({ ...tool })),
+        max: { ...V14_MAX },
+        cueSchedulingCutoffMs: CUE_SCHEDULING_CUTOFF_MS,
+        segmentedLatencyFields: [...SEGMENTED_LATENCY_FIELDS],
+        errorCodes: Object.keys(V14_ERROR_CODES),
+    };
+}

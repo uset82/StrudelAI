@@ -9,7 +9,10 @@ import {
     type HostedRehearseCommand,
     type HostedSlotFillCommand,
     type HostedTakeControlCommand,
+    type HostedV14PerformEnvelope,
 } from './hostedLanes';
+import type { EarlyMoveRejectionDetail, HybridDjEnginePort } from '@/lib/dj/dj4Contracts';
+import { quartersIn } from '../strudel/meter';
 
 export type BrowserPerformAction = 'start' | 'stop';
 export type BrowserDjCommand = { type: 'dj'; action: 'play'; deck: 'A' | 'B' } |
@@ -40,7 +43,12 @@ export type BrowserPerformActivity = {
     action: BrowserPerformAction | 'dj_play' | 'dj_stop' | 'dj_transition' | 'cue_arm' | 'cue_cancel' | 'slot_fill' | 'perform' | 'rehearse' | TakeAction;
 } & (
     { status: 'executed' }
-    | { status: 'rejected'; reason: RelayRejection | 'unconfirmed' | 'disconnected' | 'execution_failed' }
+    | {
+          status: 'rejected';
+          reason: RelayRejection | 'unconfirmed' | 'disconnected' | 'execution_failed';
+          /** DJ4.09: present when a move arrived too early/late for its bar and was rejected with a safe retry. */
+          earlyMove?: EarlyMoveRejectionDetail;
+      }
 );
 
 type SyncAttempt = Readonly<{
@@ -61,9 +69,29 @@ type Delivery = Parsed & { expiresAt: number; ack: BrowserPerformAck };
 
 // Fail closed if the reply is too old or there is not enough time for the ack to travel.
 export const BROWSER_PERFORM_ACK_SLACK_MS = 250;
+/** DJ4.09: lead a move needs between the browser receiving it and its target bar starting. */
+export const BROWSER_PERFORM_LEAD_MS = 1_000;
 const MAX_TTL_MS = 10_000;
 // Bound memory without evicting IDs: an ambiguous ack must never be retried as scheduled.
 const MAX_TRACKED_REQUESTS = 2048;
+
+/** DJ4.09: musical position read from the browser's clock, used for deterministic early-move answers. */
+export interface BrowserMusicalClock {
+    /** Current 1-based bar. */
+    bar: number;
+    /** 1-based beat inside the bar (fractional allowed, quarter-note units). */
+    beat: number;
+    bpm: number;
+    /** Defaults to 4/4. */
+    meter?: string;
+}
+
+export type BrowserPerformerCheck =
+    | { ok: true; targetBar?: number }
+    | { ok: false; reason: PerformerDenial; earliestSafeBar?: number; retryAfterMs?: number };
+export type BrowserTakeControlCheck =
+    | { ok: true; targetBar?: number }
+    | { ok: false; reason: PerformerDenial; earliestSafeBar?: number; retryAfterMs?: number };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -143,13 +171,13 @@ export type BrowserSlotFillPort = {
 };
 
 export type BrowserPerformerPort = {
-    check(command: BrowserPerformerCommand): { ok: true; targetBar?: number } | { ok: false; reason: PerformerDenial };
+    check(command: BrowserPerformerCommand): BrowserPerformerCheck;
     execute(command: BrowserPerformerCommand, requestId: string, expiresAt: number): boolean | Promise<boolean>;
 };
 
 export type BrowserTakeControlPort = {
     /** With a bar, the command takes effect there and reports back. */
-    check(command: BrowserTakeControlCommand): { ok: true; targetBar?: number } | { ok: false; reason: PerformerDenial };
+    check(command: BrowserTakeControlCommand): BrowserTakeControlCheck;
     execute(command: BrowserTakeControlCommand, requestId: string, expiresAt: number): boolean | Promise<boolean>;
 };
 
@@ -158,7 +186,7 @@ export type BrowserRehearsePort = {
     execute(command: BrowserRehearseCommand, requestId: string, expiresAt: number): boolean | Promise<boolean>;
 };
 
-export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUnlocked, execute, dj, cue, slotFill, performer, takeControl, rehearse, onAction, now = () => performance.now() }: {
+export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUnlocked, execute, dj, cue, slotFill, performer, takeControl, rehearse, onAction, now = () => performance.now(), musicalClock, leadMs = BROWSER_PERFORM_LEAD_MS }: {
     allowed: boolean;
     batchLimit?: number;
     isAudioUnlocked: () => boolean;
@@ -171,13 +199,110 @@ export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUn
     rehearse?: BrowserRehearsePort;
     onAction?: (event: BrowserPerformActivity) => void;
     now?: () => number;
+    /** DJ4.09: live musical position for deterministic early-move arm-or-reject answers. */
+    musicalClock?: () => BrowserMusicalClock | null;
+    /** Lead in ms a move needs before its target bar (default 1000 ms). */
+    leadMs?: number;
 }) {
     const cap = Math.min(8, Math.max(1, Math.trunc(batchLimit)));
+    const lead = Number.isFinite(leadMs) ? Math.max(0, leadMs) : BROWSER_PERFORM_LEAD_MS;
     let closed = false;
     let wasPaired = false;
     let pendingList: Delivery[] = [];
     let active: { attempt: SyncAttempt; startedAt: number } | undefined;
     const seen = new Set<string>();
+    const earlyMoves = new Map<string, EarlyMoveRejectionDetail>();
+
+    interface ClockReading {
+        bar: number;
+        beat: number;
+        bpm: number;
+        meter: string;
+        barMs: number;
+        beatMs: number;
+        remainingInBarMs: number;
+    }
+
+    function readClock(): ClockReading | null {
+        if (!musicalClock) return null;
+        try {
+            const raw = musicalClock();
+            if (!raw || !Number.isFinite(raw.bar) || !Number.isFinite(raw.beat) || !(raw.bpm > 0)) return null;
+            const meter = raw.meter ?? '4/4';
+            const quarters = quartersIn(meter);
+            if (!(quarters > 0)) return null;
+            const barMs = (60_000 / raw.bpm) * quarters;
+            const beatMs = 60_000 / raw.bpm;
+            return {
+                bar: raw.bar,
+                beat: raw.beat,
+                bpm: raw.bpm,
+                meter,
+                barMs,
+                beatMs,
+                remainingInBarMs: Math.max(0, barMs - Math.max(0, raw.beat - 1) * beatMs),
+            };
+        } catch { return null; }
+    }
+
+    /** First bar at least `lead` ms ahead of the reading (meter- and tempo-aware). */
+    function earliestSafeBarOf(clock: ClockReading): number {
+        const barsNeeded = clock.remainingInBarMs >= lead
+            ? 1
+            : 1 + Math.ceil((lead - clock.remainingInBarMs) / clock.barMs);
+        return clock.bar + barsNeeded;
+    }
+
+    function msUntilBarStart(clock: ClockReading, bar: number): number {
+        return clock.remainingInBarMs + Math.max(0, bar - clock.bar - 1) * clock.barMs;
+    }
+
+    function detailFromPort(checked: { earliestSafeBar?: number; retryAfterMs?: number }): EarlyMoveRejectionDetail | undefined {
+        if (checked.earliestSafeBar === undefined || checked.retryAfterMs === undefined) return undefined;
+        return {
+            earliestSafeBar: checked.earliestSafeBar,
+            retryAfterMs: Math.max(0, Math.ceil(checked.retryAfterMs)),
+            reason: 'late',
+        };
+    }
+
+    /** Deterministic early-move rejection detail from the musical clock, if one is wired. */
+    function earlyMoveFor(requestedTargetBar?: number): EarlyMoveRejectionDetail | undefined {
+        const clock = readClock();
+        if (!clock) return undefined;
+        const earliestSafeBar = earliestSafeBarOf(clock);
+        let retryAfterMs: number;
+        if (requestedTargetBar === undefined) {
+            // No bar asked for: wait until the next bar boundary, when a fresh target is safe.
+            retryAfterMs = Math.ceil(msUntilBarStart(clock, clock.bar + 1));
+        } else if (requestedTargetBar <= clock.bar) {
+            // The target bar has already started: retry immediately with `earliestSafeBar`.
+            retryAfterMs = 0;
+        } else {
+            // Wait until the missed target bar begins; the retry should target `earliestSafeBar`.
+            retryAfterMs = Math.ceil(msUntilBarStart(clock, requestedTargetBar));
+        }
+        return { earliestSafeBar, retryAfterMs: Math.max(0, retryAfterMs), reason: 'late' };
+    }
+
+    function rememberEarlyMove(delivery: Parsed, detail: EarlyMoveRejectionDetail | undefined) {
+        if (detail) earlyMoves.set(delivery.requestId, detail);
+    }
+
+    /**
+     * DJ4.09: arm-or-reject gate for a move that resolved to `targetBar`.
+     * Returns undefined when the target bar is safely ahead, otherwise the rejection detail.
+     */
+    function gateTargetBar(delivery: Parsed, targetBar: number | undefined): EarlyMoveRejectionDetail | undefined {
+        if (targetBar === undefined) return undefined;
+        const clock = readClock();
+        if (!clock) return undefined;
+        const earliestSafeBar = earliestSafeBarOf(clock);
+        if (targetBar >= earliestSafeBar) return undefined;
+        const detail = earlyMoveFor(targetBar);
+        rememberEarlyMove(delivery, detail);
+        return detail;
+    }
 
     function denied(delivery: Parsed): RelayRejection | undefined {
         try {
@@ -195,12 +320,22 @@ export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUn
             if (delivery.performer) {
                 if (!performer) return 'control_expired';
                 const checked = performer.check(delivery.performer);
-                return checked.ok ? undefined : checked.reason;
+                if (!checked.ok) {
+                    if (checked.reason === 'late') rememberEarlyMove(delivery, detailFromPort(checked) ?? earlyMoveFor(undefined));
+                    return checked.reason;
+                }
+                if (gateTargetBar(delivery, checked.targetBar)) return 'late';
+                return undefined;
             }
             if (delivery.takeControl) {
                 if (!takeControl) return 'control_expired';
                 const checked = takeControl.check(delivery.takeControl);
-                return checked.ok ? undefined : checked.reason;
+                if (!checked.ok) {
+                    if (checked.reason === 'late') rememberEarlyMove(delivery, detailFromPort(checked) ?? earlyMoveFor(undefined));
+                    return checked.reason;
+                }
+                if (gateTargetBar(delivery, checked.targetBar)) return 'late';
+                return undefined;
             }
             if (delivery.rehearse) {
                 if (!rehearse) return 'invalid_draft';
@@ -212,7 +347,14 @@ export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUn
     }
 
     function reject(delivery: Delivery, reason: Extract<BrowserPerformActivity, { status: 'rejected' }>['reason']) {
-        onAction?.({ requestId: delivery.requestId, action: delivery.action, status: 'rejected', reason });
+        const earlyMove = earlyMoves.get(delivery.requestId);
+        onAction?.({
+            requestId: delivery.requestId,
+            action: delivery.action,
+            status: 'rejected',
+            reason,
+            ...(earlyMove ? { earlyMove } : {}),
+        });
     }
 
     function clearPending(reason: 'disconnected' | 'unconfirmed') {
@@ -252,8 +394,19 @@ export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUn
         if (delivery.performer) {
             if (!performer) return Object.freeze({ requestId, status: 'rejected', reason: 'control_expired' });
             const checked = performer.check(delivery.performer);
-            if (!checked.ok) return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
-            if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            if (!checked.ok) {
+                if (checked.reason === 'late') rememberEarlyMove(delivery, detailFromPort(checked) ?? earlyMoveFor(undefined));
+                return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
+            }
+            if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) {
+                rememberEarlyMove(delivery, earlyMoveFor(undefined));
+                return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            }
+            // DJ4.09: a bar that is closer than the lead time is rejected deterministically with
+            // `earliestSafeBar` + `retryAfterMs` instead of arming a move that would land late.
+            if (gateTargetBar(delivery, checked.targetBar)) {
+                return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            }
             if (checked.targetBar !== undefined) {
                 return Object.freeze({ requestId, status: 'armed', targetBar: checked.targetBar });
             }
@@ -262,8 +415,17 @@ export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUn
         if (delivery.takeControl) {
             if (!takeControl) return Object.freeze({ requestId, status: 'rejected', reason: 'control_expired' });
             const checked = takeControl.check(delivery.takeControl);
-            if (!checked.ok) return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
-            if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            if (!checked.ok) {
+                if (checked.reason === 'late') rememberEarlyMove(delivery, detailFromPort(checked) ?? earlyMoveFor(undefined));
+                return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
+            }
+            if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) {
+                rememberEarlyMove(delivery, earlyMoveFor(undefined));
+                return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            }
+            if (gateTargetBar(delivery, checked.targetBar)) {
+                return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            }
             return Object.freeze(checked.targetBar !== undefined ? { requestId, status: 'armed', targetBar: checked.targetBar } : { requestId, status: 'scheduled' });
         }
         if (delivery.rehearse) {
@@ -410,5 +572,121 @@ export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUn
         clearPending('unconfirmed');
     }
 
-    return { beginSync, acceptSync, failSync, close, hasPendingAck: () => !closed && pendingList.length > 0 };
+    return {
+        beginSync,
+        acceptSync,
+        failSync,
+        close,
+        hasPendingAck: () => !closed && pendingList.length > 0,
+        /** DJ4.09: early-move rejection detail for a request (earliestSafeBar + retryAfterMs), if any. */
+        earlyMove: (requestId: string): EarlyMoveRejectionDetail | undefined => {
+            const detail = earlyMoves.get(requestId);
+            return detail ? { ...detail } : undefined;
+        },
+        /** DJ4.09: earliest bar a move can safely target at this instant, or null without a musical clock. */
+        earliestSafeBar: (): number | null => {
+            const clock = readClock();
+            return clock ? earliestSafeBarOf(clock) : null;
+        },
+    };
+}
+
+// ── DJ4.46 / DS-W2: v1.4 `perform.v14` consumer adapter for HybridDjEnginePort ─
+
+/** Read the atomic v1.4 bundle / cue-control envelope carried on a `perform` command. */
+export function v14EnvelopeOf(command: BrowserPerformerCommand): HostedV14PerformEnvelope | null {
+    return command.v14 ?? null;
+}
+
+export interface V14HybridConsumerOptions {
+    /** Full v14 consumer (e.g. `HybridDjEngine.applyV14Envelope`). */
+    applyV14?: (envelope: HostedV14PerformEnvelope, context: { requestId: string; targetBar?: number }) => boolean | Promise<boolean>;
+    /** Fallback clock when the session clock is not supplied. */
+    clock?: () => BrowserMusicalClock | null;
+    leadMs?: number;
+}
+
+/**
+ * Wire a `HybridDjEnginePort` into `createBrowserPerformSession({ performer })`.
+ * Rejects v14 moves that land inside the lead time with `earliestSafeBar` /
+ * `retryAfterMs`, and executes the envelope atomically once armed.
+ */
+export function createV14HybridPerformerPort(
+    engine: HybridDjEnginePort,
+    options: V14HybridConsumerOptions = {},
+): BrowserPerformerPort {
+    const lead = options.leadMs ?? BROWSER_PERFORM_LEAD_MS;
+    const readClock = () => options.clock?.() ?? null;
+    const earliestSafeBar = (clock: BrowserMusicalClock): number => {
+        const quarters = quartersIn(clock.meter ?? '4/4');
+        const barMs = (60_000 / clock.bpm) * quarters;
+        const remainingInBarMs = Math.max(0, barMs - Math.max(0, clock.beat - 1) * (60_000 / clock.bpm));
+        const barsNeeded = remainingInBarMs >= lead ? 1 : 1 + Math.ceil((lead - remainingInBarMs) / barMs);
+        return clock.bar + barsNeeded;
+    };
+    const targetOf = (command: BrowserPerformerCommand): number | undefined => {
+        const envelope = command.v14;
+        return command.targetBar ?? (envelope?.kind === 'cue_control' ? envelope.targetBar : undefined);
+    };
+    return {
+        check(command) {
+            const targetBar = targetOf(command);
+            const clock = readClock();
+            if (targetBar !== undefined && clock) {
+                const safe = earliestSafeBar(clock);
+                if (targetBar < safe) {
+                    const barMs = (60_000 / clock.bpm) * quartersIn(clock.meter ?? '4/4');
+                    const remainingInBarMs = Math.max(0, barMs - Math.max(0, clock.beat - 1) * (60_000 / clock.bpm));
+                    const retryAfterMs = Math.max(0, Math.ceil(remainingInBarMs + Math.max(0, targetBar - clock.bar - 1) * barMs));
+                    return { ok: false, reason: 'late', earliestSafeBar: safe, retryAfterMs };
+                }
+            }
+            return { ok: true, targetBar };
+        },
+        async execute(command, requestId, expiresAt) {
+            if (Date.now() > expiresAt) return false;
+            const envelope = v14EnvelopeOf(command);
+            if (envelope) {
+                if (options.applyV14) return Boolean(await options.applyV14(envelope, { requestId, targetBar: targetOf(command) }));
+                return applyV14Directly(engine, envelope);
+            }
+            return false;
+        },
+    };
+}
+
+/** Minimal direct application when no richer `applyV14` callback is supplied. */
+function applyV14Directly(engine: HybridDjEnginePort, envelope: HostedV14PerformEnvelope): boolean {
+    if (envelope.kind !== 'bundle') return false;
+    for (const op of envelope.deckOps ?? []) {
+        if (op.action === 'play' && !engine.setDeckPlay(op.deck, true)) return false;
+        if (op.action === 'pause' && !engine.setDeckPlay(op.deck, false)) return false;
+        if (op.action === 'mode' && (op.value === 'stereo' || op.value === 'stems')) {
+            if (!engine.setDeckMode(op.deck, op.value).ok) return false;
+        }
+        if (op.action === 'key_lock' && !engine.setKeyLock(op.deck, Boolean(op.value)).ok) return false;
+    }
+    for (const op of envelope.stemOps ?? []) {
+        const stems = op.stem === 'all' ? (['drums', 'bass', 'vocals', 'other'] as const) : [op.stem];
+        for (const stem of stems) {
+            if (op.action === 'restore') {
+                if (!engine.restoreAllStems(op.deck).ok) return false;
+            } else {
+                const patch = op.action === 'mute' ? { muted: op.value === undefined ? true : Boolean(op.value) }
+                    : op.action === 'solo' ? { solo: op.value === undefined ? true : Boolean(op.value) }
+                    : op.action === 'gain' && typeof op.value === 'number' ? { gain: op.value }
+                    : null;
+                if (!patch || !engine.setStemState(op.deck, stem, patch).ok) return false;
+            }
+        }
+    }
+    if (envelope.transition) {
+        const res = engine.scheduleHybridTransition({
+            from: envelope.transition.from,
+            bars: envelope.transition.bars,
+            style: envelope.transition.style,
+        });
+        if (!res.ok) return false;
+    }
+    return true;
 }

@@ -21,6 +21,12 @@ import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
 import type { StudioDraftDiagnostic } from './strudelDraft';
 import { voicePresetPlanSchema, voiceSnapshotSchema } from './voicePlan';
 import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM } from '../dj/beatgrid';
+import { DJ_STEM_IDS, DJ_TRANSITION_STYLES_V4 } from '../dj/dj4Contracts';
+import type {
+    ControllerOwnershipView,
+    SpeakerHealthReport,
+    StudioHudV14,
+} from '../dj/dj4Contracts';
 
 /**
  * Hosted pairing contract v1.2: lane parity with the local relay plus a remote DJ lane.
@@ -174,6 +180,126 @@ export type StudioScoreState = z.infer<typeof scoreStateSchema>;
 const decibels = z.number().min(-120).max(60);
 /** Loudness in LUFS and the highest peak in dBFS, then the level of the lows (below 200 Hz), the mids and the highs (above 4 kHz). */
 export const soundReadingSchema = z.strictObject({ loudness: decibels, peak: decibels, low: decibels, mid: decibels, high: decibels });
+
+// ---------------------------------------------------------------------------------------------
+// DJ4.29 — v3 Ears, speaker health, controller ownership and hybrid deck shapes.
+// These mirror the frozen interfaces in src/lib/dj/dj4Contracts.ts (Phase 0) field-for-field.
+// The v1.3 `soundReadingSchema` and `hearing` above stay 100% unchanged so old tests stay green.
+
+const fohBandDb = z.number().min(-160).max(60);
+export const fohBandsV3Schema = z.strictObject({
+    /** True sub-bass energy strictly below 60 Hz. */
+    sub: fohBandDb,
+    /** Upper-bass / kick body punch between 60 Hz and 200 Hz. */
+    lowMid: fohBandDb,
+    mid: fohBandDb,
+    high: fohBandDb,
+});
+
+export const speakerHealthSchema = z.strictObject({
+    underrunCount: z.number().int().nonnegative(),
+    underrunTotalMs: z.number().nonnegative(),
+    lastUnderrunAtMs: z.number().int().nonnegative().nullable(),
+    intentionalRestCount: z.number().int().nonnegative(),
+    captureMode: z.enum(['off', 'wav', 'wav_video']),
+    latencyHintSec: z.number().nonnegative(),
+    status: z.enum(['healthy', 'degraded', 'stalled']),
+});
+
+export const hearingMetadataV3Schema = z.strictObject({
+    tapPoint: z.enum(['pre_limiter', 'post_limiter_master', 'speaker_clock', 'decoded_capture']),
+    windowSec: z.number().nonnegative(),
+    ageMs: z.number().nonnegative(),
+    coverageRatio: z.number().min(0).max(1),
+    missingSamples: z.array(z.string().max(80)).max(64),
+    silentStems: z.array(z.enum(STUDIO_TRACKS)).max(5),
+    staleDuringReconnect: z.boolean().optional(),
+});
+
+export const beforeAfterCueDeltaSchema = z.strictObject({
+    requestId: hostedRequestIdSchema.optional(),
+    affectedPart: z.enum([...STUDIO_TRACKS, 'deck_a', 'deck_b', 'master']),
+    actualBar: z.number().int().nonnegative(),
+    deltaLufs: z.number().min(-120).max(120),
+    deltaSubDb: z.number().min(-120).max(120),
+    clearBefore: z.number().min(0).max(100).optional(),
+    clearAfter: z.number().min(0).max(100).optional(),
+    uncertainty: z.enum(['low', 'medium', 'high']),
+    staleDuringReconnect: z.boolean().optional(),
+});
+
+export const hearingV3SummarySchema = z.strictObject({
+    mix: soundReadingSchema.extend({
+        bands: fohBandsV3Schema,
+        crestFactorDb: z.number().min(0).max(120).optional(),
+    }),
+    postLimiter: soundReadingSchema.extend({ bands: fohBandsV3Schema }).optional(),
+    meta: hearingMetadataV3Schema,
+    speakerHealth: speakerHealthSchema.optional(),
+    beforeAfterDelta: beforeAfterCueDeltaSchema.optional(),
+    /** True only when a sub-octave bass stem is active yet <60 Hz energy collapses unexpectedly. */
+    subBassCollapseWarning: z.boolean().optional(),
+});
+export type HostedHearingV3Summary = z.infer<typeof hearingV3SummarySchema>;
+
+export const hostedDeckStemControlSchema = z.strictObject({
+    muted: z.boolean(),
+    solo: z.boolean(),
+    gain: z.number().min(0).max(2),
+});
+
+/** Mirrors dj4Contracts.HybridDeckSnapshot (DJ4.29, optional until the hybrid engine reports). */
+export const hostedHybridDeckSnapshotSchema = z.strictObject({
+    deck: z.enum(['A', 'B']),
+    trackId: z.string().min(1).max(120).nullable(),
+    title: z.string().max(160).nullable(),
+    playing: z.boolean(),
+    mode: z.enum(['stereo', 'stems']),
+    bpm: z.number().min(40).max(240).nullable(),
+    effectiveBpm: z.number().min(20).max(320).nullable(),
+    musicalKey: z.string().max(32).nullable(),
+    camelotKey: z.string().max(8).nullable(),
+    keyLock: z.boolean(),
+    positionSec: z.number().nonnegative(),
+    durationSec: z.number().nonnegative(),
+    cueSec: z.number().nonnegative().nullable(),
+    loopActive: z.boolean(),
+    eq: z.strictObject({ low: z.number(), mid: z.number(), high: z.number() }),
+    filter: z.number().min(-1).max(1),
+    fader: z.number().min(0).max(1),
+    stems: z.strictObject({
+        drums: hostedDeckStemControlSchema,
+        bass: hostedDeckStemControlSchema,
+        vocals: hostedDeckStemControlSchema,
+        other: hostedDeckStemControlSchema,
+    }),
+    /** True when audible in the audience mix (cannot hot-swap audio source while recording). */
+    onAir: z.boolean(),
+});
+export type HostedHybridDeckSnapshot = z.infer<typeof hostedHybridDeckSnapshotSchema>;
+
+export const hostedHybridMasterSnapshotSchema = z.strictObject({
+    crossfader: z.number().min(0).max(1),
+    deckA: hostedHybridDeckSnapshotSchema,
+    deckB: hostedHybridDeckSnapshotSchema,
+    codeStemsActive: z.array(z.enum(STUDIO_TRACKS)).max(5),
+    transitionState: z.enum(['idle', 'scheduled', 'running']),
+    transitionStyle: z.enum(DJ_TRANSITION_STYLES_V4).nullable(),
+    cueIsolated: z.boolean(),
+    recordingActive: z.boolean(),
+    recordingElapsedSec: z.number().nonnegative(),
+});
+export type HostedHybridMasterSnapshot = z.infer<typeof hostedHybridMasterSnapshotSchema>;
+
+export const controllerOwnershipViewSchema = z.strictObject({
+    state: z.enum(['ai_active', 'disconnected_holding', 'musician_override', 'idle']),
+    clientLabel: z.string().max(80).optional(),
+    lastSyncAgoMs: z.number().int().nonnegative().optional(),
+    expiresAt: z.number().int().nonnegative().nullable().optional(),
+    controlExpiresAt: z.number().int().nonnegative().nullable().optional(),
+});
+export type HostedControllerOwnershipView = z.infer<typeof controllerOwnershipViewSchema>;
+
 export const hostedTakeStatusSchema = z.strictObject({
     takeId: z.string().max(80),
     state: z.enum(['idle', 'running', 'tail', 'ended']),
@@ -252,6 +378,22 @@ export const hostedTakeStatusSchema = z.strictObject({
             notes: z.array(z.string().max(200)).max(12),
         })).max(32).optional(),
     })).max(4).optional(),
+    /**
+     * DJ4.29 optional v3 FOH reading (dj4Contracts.HearingV3Summary): 4-band sub-bass,
+     * metadata, before/after delta and sub-bass collapse warning. The v1.3 `hearing` field above
+     * stays untouched for backward compatibility.
+     */
+    earsV3: hearingV3SummarySchema.nullable().optional(),
+    /** DJ4.16 separate hardware underrun / intentional-rest health report. */
+    speakerHealth: speakerHealthSchema.optional(),
+    /** DJ4.29 optional hybrid DJ + 4-stem deck snapshot (dj4Contracts.HybridMasterSnapshot). */
+    hybrid: hostedHybridMasterSnapshotSchema.optional(),
+    /**
+     * DJ4.52 optional musician-shared crate for `hosted_crate_browse`: the sealed crate manifest
+     * and the explicit share grant. Both are validated by src/lib/dj/crateManifest.ts on read;
+     * the browser sends this only after the musician ticks "share this crate".
+     */
+    crateShare: z.strictObject({ crate: z.unknown().optional(), grant: z.unknown().optional() }).optional(),
     /** Live mid-set crowd request or curveball injected during Live DJ Arena runs. */
     crowdRequest: z.strictObject({
         id: hostedRequestIdSchema,
@@ -653,6 +795,135 @@ export const hostedPerformMoveSchema = z.strictObject({
 export type HostedPerformMove = z.infer<typeof hostedPerformMoveSchema>;
 
 /** Live DJ v2 Phase 5 + v1.3: Performer mode direct timed edit, DJ macro, or batched moves[] (opt-in control scope only). */
+// ---------------------------------------------------------------------------------------------
+// MCP v1.4 (DJ4.52–54): atomic bundles, cue replace/cancel and tool argument schemas.
+
+export const HOSTED_V14_TRANSITION_BARS = [4, 8, 16, 32] as const;
+export const HOSTED_V14_DECK_ACTIONS = ['load', 'play', 'pause', 'cue', 'loop', 'eq', 'filter', 'fader', 'key_lock', 'mode', 'beatmatch', 'stop'] as const;
+export const HOSTED_V14_STEM_ACTIONS = ['mute', 'solo', 'gain', 'restore'] as const;
+
+/** One deck operation inside an atomic bundle or a `hosted_deck_perform` call. */
+export const hostedV14DeckOpSchema = z.strictObject({
+    deck: hostedDjDeckSchema,
+    action: z.enum(HOSTED_V14_DECK_ACTIONS),
+    value: z.union([z.string().max(160), z.number(), z.boolean()]).optional(),
+    band: z.enum(['low', 'mid', 'high']).optional(),
+});
+export type HostedV14DeckOp = z.infer<typeof hostedV14DeckOpSchema>;
+
+export const hostedV14StemOpSchema = z.strictObject({
+    deck: hostedDjDeckSchema,
+    stem: z.enum([...DJ_STEM_IDS, 'all']),
+    action: z.enum(HOSTED_V14_STEM_ACTIONS),
+    value: z.union([z.number(), z.boolean()]).optional(),
+});
+export type HostedV14StemOp = z.infer<typeof hostedV14StemOpSchema>;
+
+export const hostedV14TransitionSchema = z.strictObject({
+    from: hostedDjDeckSchema,
+    bars: z.union([z.literal(4), z.literal(8), z.literal(16), z.literal(32)]),
+    style: z.enum(DJ_TRANSITION_STYLES_V4),
+});
+export type HostedV14Transition = z.infer<typeof hostedV14TransitionSchema>;
+
+export const hostedV14CodeEditSchema = z.strictObject({
+    trackId: z.enum(STUDIO_TRACKS),
+    source: z.string().min(1).max(4096),
+});
+
+export const hostedV14MixerOpSchema = z.strictObject({
+    trackId: z.enum(CODE_CHANNELS),
+    control: z.enum(MIX_CONTROLS),
+    value: z.number(),
+    durationBars: liveDurationSchema.optional(),
+}).superRefine((op, context) => {
+    if (!isMixValue(op.control, op.value)) {
+        context.addIssue({ code: 'custom', message: mixValueHint(op.control), path: ['value'] });
+    }
+    if (op.control === 'stutter' && op.durationBars !== undefined) {
+        context.addIssue({ code: 'custom', message: 'A stutter starts at once. Use forBeats for its length.', path: ['durationBars'] });
+    }
+});
+
+/**
+ * Atomic v1.4 bundle command. Mirrors dj4Contracts.AtomicBundleScheduleInput (deckOps, stemOps,
+ * transition, codeEdits, mixerOps) and is scheduled as ONE command at one target bar. The server
+ * validates every item before storing anything; any invalid item rejects the whole bundle.
+ */
+export const hostedV14BundleCommandSchema = z.strictObject({
+    type: z.literal('bundle'),
+    label: z.string().min(1).max(160).optional(),
+    timing: liveTimingSchema.optional(),
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    deckOps: z.array(hostedV14DeckOpSchema).min(1).max(16).optional(),
+    stemOps: z.array(hostedV14StemOpSchema).min(1).max(16).optional(),
+    transition: hostedV14TransitionSchema.optional(),
+    codeEdits: z.array(hostedV14CodeEditSchema).min(1).max(5).optional(),
+    mixerOps: z.array(hostedV14MixerOpSchema).min(1).max(8).optional(),
+}).refine((command) => command.targetBar !== undefined || command.timing !== undefined, {
+    message: 'A bundle needs targetBar or timing.', path: ['targetBar'],
+}).refine((command) => Boolean(command.deckOps || command.stemOps || command.transition || command.codeEdits || command.mixerOps), {
+    message: 'A bundle needs at least one of deckOps, stemOps, transition, codeEdits or mixerOps.',
+});
+export type HostedV14BundleCommand = z.infer<typeof hostedV14BundleCommandSchema>;
+
+/** Future-cue replace/cancel. Cutoff (50 ms before the target bar) is enforced before submission. */
+export const hostedV14CueControlCommandSchema = z.strictObject({
+    type: z.literal('cue_control'),
+    action: z.enum(['replace', 'cancel']),
+    targetRequestId: hostedRequestIdSchema,
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+    source: z.string().min(1).max(32_768).optional(),
+    edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+    operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
+    ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    macro: z.enum(DJ_MACRO_IDS).optional(),
+}).refine(
+    (command) => command.action === 'cancel' || command.source !== undefined || command.edits !== undefined || command.operations !== undefined || command.ramps !== undefined || command.macro !== undefined,
+    { message: 'A cue replace needs at least one of source, edits, operations, ramps or macro.' },
+);
+export type HostedV14CueControlCommand = z.infer<typeof hostedV14CueControlCommandSchema>;
+
+/**
+ * v1.4 operations travel in an optional `v14` envelope on the existing `perform` command type.
+ * This keeps the command union unchanged (every existing exhaustive switch, including the
+ * service's audit mapping, stays valid) while the server can still store, dedupe and deliver
+ * deck/stem/bundle and cue-replace operations atomically. `hosted_deck_perform`,
+ * `hosted_bundle_schedule` and `hosted_cue_replace` emit `{type:"perform", targetBar, v14:{…}}`.
+ */
+export const hostedV14PerformEnvelopeSchema = z.discriminatedUnion('kind', [
+    z.strictObject({
+        kind: z.literal('bundle'),
+        deckOps: z.array(hostedV14DeckOpSchema).min(1).max(16).optional(),
+        stemOps: z.array(hostedV14StemOpSchema).min(1).max(16).optional(),
+        transition: hostedV14TransitionSchema.optional(),
+        codeEdits: z.array(hostedV14CodeEditSchema).min(1).max(5).optional(),
+        mixerOps: z.array(hostedV14MixerOpSchema).min(1).max(8).optional(),
+    }).refine((envelope) => Boolean(envelope.deckOps || envelope.stemOps || envelope.transition || envelope.codeEdits || envelope.mixerOps), {
+        message: 'A bundle needs at least one of deckOps, stemOps, transition, codeEdits or mixerOps.',
+    }),
+    z.strictObject({
+        kind: z.literal('cue_control'),
+        action: z.enum(['replace', 'cancel']),
+        targetRequestId: hostedRequestIdSchema,
+        targetBar: z.number().int().min(1).max(4096).optional(),
+        beat: liveBeatSchema.optional(),
+        label: z.string().min(1).max(160).optional(),
+        source: z.string().min(1).max(32_768).optional(),
+        edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+        operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
+        ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+        macro: z.enum(DJ_MACRO_IDS).optional(),
+    }).refine(
+        (envelope) => envelope.action === 'cancel' || envelope.source !== undefined || envelope.edits !== undefined || envelope.operations !== undefined || envelope.ramps !== undefined || envelope.macro !== undefined,
+        { message: 'A cue replace needs at least one of source, edits, operations, ramps or macro.' },
+    ),
+]);
+export type HostedV14PerformEnvelope = z.infer<typeof hostedV14PerformEnvelopeSchema>;
+
 export const hostedPerformCommandSchema = z.strictObject({
     type: z.literal('perform'),
     label: z.string().min(1).max(160).optional(),
@@ -666,6 +937,8 @@ export const hostedPerformCommandSchema = z.strictObject({
     ramps: z.array(liveRampSchema).min(1).max(5).optional(),
     macro: z.enum(DJ_MACRO_IDS).optional(),
     moves: z.array(hostedPerformMoveSchema).min(1).max(16).optional(),
+    /** v1.4 atomic bundle or cue replace/cancel (see hostedV14PerformEnvelopeSchema). */
+    v14: hostedV14PerformEnvelopeSchema.optional(),
     bpm: z.number().int().min(40).max(240).optional(),
     bpmBars: liveDurationSchema.optional(),
     /** Only play the score into memory and report what it sounds like. Nothing is armed. */
@@ -675,12 +948,15 @@ export const hostedPerformCommandSchema = z.strictObject({
 }).refine(
     (cmd) => {
         const hasSingleAction = cmd.source !== undefined || cmd.edits !== undefined || cmd.operations !== undefined || cmd.ramps !== undefined || cmd.macro !== undefined || cmd.bpm !== undefined;
+        if (cmd.v14 !== undefined) {
+            return !hasSingleAction && cmd.moves === undefined && cmd.rehearse === undefined && cmd.anyway === undefined;
+        }
         if (cmd.moves !== undefined) {
             return !hasSingleAction && cmd.rehearse === undefined && cmd.anyway === undefined && cmd.targetBar === undefined && cmd.timing === undefined && cmd.beat === undefined && cmd.forBeats === undefined;
         }
         return hasSingleAction;
     },
-    { message: 'A perform command needs moves[] (with no top-level single-move fields) or at least one of source, edits, operations, ramps, macro, or bpm.' },
+    { message: 'A perform command needs moves[] (with no top-level single-move fields), a v14 envelope, or at least one of source, edits, operations, ramps, macro, or bpm.' },
 ).refine(
     (cmd) => cmd.targetBar !== undefined || (cmd.beat === undefined && cmd.forBeats === undefined),
     { message: 'beat and forBeats belong to targetBar. With timing, put them inside timing.', path: ['targetBar'] },
@@ -812,7 +1088,11 @@ export const hostedCommandReceiptSchemaV12 = z.strictObject({
 export function expectsCommandUpdate(command: HostedCommandV12) {
     return (command.type === 'dj' && command.action === 'perform_transition')
         || (command.type === 'cue' && command.action === 'arm')
-        || (command.type === 'take_control' && command.action === 'go_back')
+        // DJ4.07: start/stop/save_loop can run at startup before the browser ever arms them, so
+        // they may report `applied` directly from `scheduled`, exactly like go_back and perform.
+        // Widened from `go_back` only so startup take_control moves are never rejected as
+        // `invalid_ack` when they report progress.
+        || command.type === 'take_control'
         || command.type === 'slot_fill'
         || command.type === 'perform'
         || command.type === 'rehearse';
@@ -986,3 +1266,649 @@ export const HOSTED_V12_EXAMPLES = {
         { name: 'a pending range draft without its kind', schema: hostedPendingRangeDraftSchema, value: { ...rangeExample, expiresAt: 1_800_000_000_000 } },
     ] satisfies Example[],
 };
+
+// ---------------------------------------------------------------------------------------------
+// MCP v1.4 — StudioHudV14, performer intent notes and meter-aware lead time (DJ4.29).
+//
+// One compact, read-only view for a performer. The wire response is a superset of the frozen
+// `StudioHudV14` interface in src/lib/dj/dj4Contracts.ts (every required contract field is present
+// with its contract name and shape); additive fields (`version`, `measuredAt`, `stems`,
+// `controllerHealth`, `performerTelemetry`, `leadTimeCutoffMs`) keep the richer diagnostics the
+// DJ4 brief asked for. `studioHudV14Schema` accepts both a pure contract object and the full wire
+// response (additive fields are optional there); `hostedStudioHudSchema` requires the full response.
+//
+// Meter model (same as src/lib/strudel/meter.ts): one cycle is one bar, tempo counts quarter
+// notes, so a 4/4 bar is 4 quarters and a 7/8 bar is 3.5 quarters. `beatInBar` follows the live
+// take clock: it is a quarter-note index (1..ceil(quartersIn(meter))), so in 7/8 beat 4 is the
+// final half-quarter. Without an explicit `beatPhase`, lead time is measured from the start of
+// the reported beat (an upper bound). `beatPhase` (0..1) is the fraction through that beat.
+//
+// nextSafeBar is the first bar boundary at least `HOSTED_STUDIO_HUD_CUTOFF_MS` (50 ms) away. If
+// the next boundary is inside the cutoff, the move must target the bar after it.
+
+export const HOSTED_STUDIO_HUD_VERSION = '1.4' as const;
+export const HOSTED_STUDIO_HUD_CUTOFF_MS = 50;
+
+/** DJ4.29 — performer intent note (dj4Contracts.PerformerIntentNote). Telemetry only; never schedules. */
+export const performerIntentNoteSchema = z.strictObject({
+    id: z.string().min(1).max(80),
+    intendedBar: z.number().int().min(0).max(4096),
+    beat: z.number().min(1).max(16).optional(),
+    action: z.string().min(1).max(160),
+    status: z.enum(['executed', 'postponed', 'abandoned']),
+    reason: z.string().max(240).optional(),
+    relatedRequestId: hostedRequestIdSchema.optional(),
+});
+export type HostedPerformerIntentNote = z.infer<typeof performerIntentNoteSchema>;
+
+export const hostedStudioHudArgsSchema = z.strictObject({
+    /** Performer telemetry: what move was intended (does not schedule anything). */
+    intendedMoveNote: z.string().min(1).max(200).optional(),
+    /** Performer telemetry: why an intended move was postponed (does not schedule anything). */
+    postponedReason: z.string().min(1).max(200).optional(),
+    /** Fraction 0..1 through the reported beat, for sub-beat lead-time precision. */
+    beatPhase: z.number().min(0).max(1).optional(),
+    /** Optional full dj4Contracts.PerformerIntentNote. Echoed in performerTelemetry.intent. */
+    intent: performerIntentNoteSchema.optional(),
+});
+export type HostedStudioHudArgs = z.infer<typeof hostedStudioHudArgsSchema>;
+
+export interface StudioHudLeadTimeInput {
+    bar: number;
+    /** Quarter-note index 1..ceil(quarters in bar), as reported by HostedTakeStatus.beatInBar. */
+    beatInBar: number;
+    meter?: string;
+    bpm: number;
+    beatPhase?: number;
+    cutoffMs?: number;
+}
+
+export interface StudioHudLeadTime {
+    bar: number;
+    beat: number;
+    meter: string;
+    bpm: number;
+    barDurationMs: number;
+    elapsedInBarMs: number;
+    remainingInBarMs: number;
+    nextSafeBar: number;
+    leadTimeMs: number;
+    leadTimeBars: number;
+    cutoffMs: number;
+}
+
+const roundHud = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+
+/**
+ * Meter-aware lead time to the next bar that can still be scheduled safely.
+ * Pure and deterministic; see the meter model comment above.
+ */
+export function computeStudioHudLeadTime(input: StudioHudLeadTimeInput): StudioHudLeadTime {
+    const meterMatch = /^(\d{1,2})\/(4|8|16)$/.exec(input.meter ?? '4/4');
+    if (!meterMatch) throw new RangeError('A HUD meter must look like 4/4, 7/8 or 12/16.');
+    const beatsPerBar = Number(meterMatch[1]);
+    const beatUnit = Number(meterMatch[2]);
+    const quarters = (beatsPerBar * 4) / beatUnit;
+    if (!(quarters >= 1 && quarters <= 8)) throw new RangeError('A HUD meter must describe 1..8 quarter notes per bar.');
+    if (!(input.bpm >= 40 && input.bpm <= 240)) throw new RangeError('A HUD bpm must be 40..240.');
+    const cutoffMs = input.cutoffMs ?? HOSTED_STUDIO_HUD_CUTOFF_MS;
+    if (!(cutoffMs >= 0)) throw new RangeError('cutoffMs must be non-negative.');
+
+    const bar = Math.max(0, Math.trunc(input.bar));
+    const maxBeat = Math.max(1, Math.ceil(quarters));
+    const beat = Math.min(Math.max(1, Math.trunc(input.beatInBar)), maxBeat);
+    const phase = Math.min(1, Math.max(0, input.beatPhase ?? 0));
+    const quarterMs = 60_000 / input.bpm;
+    const barDurationMs = quarters * quarterMs;
+    const beatStartQuarters = Math.min(quarters, beat - 1);
+    const beatWidthQuarters = Math.max(0, Math.min(1, quarters - beatStartQuarters));
+    const elapsedQuarters = Math.min(quarters, beatStartQuarters + phase * beatWidthQuarters);
+    const elapsedInBarMs = elapsedQuarters * quarterMs;
+    const remainingInBarMs = Math.max(0, barDurationMs - elapsedInBarMs);
+    const safe = remainingInBarMs > cutoffMs;
+    const nextSafeBar = bar + (safe ? 1 : 2);
+    const leadTimeMs = remainingInBarMs + (safe ? 0 : barDurationMs);
+    return {
+        bar,
+        beat,
+        meter: `${beatsPerBar}/${beatUnit}`,
+        bpm: input.bpm,
+        barDurationMs: roundHud(barDurationMs, 2),
+        elapsedInBarMs: roundHud(elapsedInBarMs, 2),
+        remainingInBarMs: roundHud(remainingInBarMs, 2),
+        nextSafeBar,
+        leadTimeMs: roundHud(leadTimeMs, 2),
+        leadTimeBars: roundHud(leadTimeMs / barDurationMs, 4),
+        cutoffMs,
+    };
+}
+
+const hudDecibels = z.number().min(-120).max(60);
+const hudTrackIdSchema = z.enum(STUDIO_TRACKS);
+
+export const hostedStudioHudStemSchema = z.strictObject({
+    gain: z.number().min(0).max(1.5).nullable(),
+    muted: z.boolean(),
+    soloed: z.boolean(),
+    /** All strip controls away from rest for this stem (low/mid/high/fx/etc.), or null. */
+    tone: z.record(z.string(), z.number()).nullable(),
+    peakDbfs: hudDecibels.nullable(),
+    rmsDbfs: hudDecibels.nullable(),
+    /** v3 Ears stem clarity (percent), when the browser reported earsV3. */
+    clearPct: z.number().int().min(0).max(100).nullable(),
+    loudnessLufs: hudDecibels.nullable(),
+});
+export type HostedStudioHudStem = z.infer<typeof hostedStudioHudStemSchema>;
+
+const hostedStudioHudStemsSchema = z.strictObject({
+    master: z.number().min(0).max(1.5).nullable(),
+    tracks: z.strictObject({
+        drums: hostedStudioHudStemSchema,
+        bass: hostedStudioHudStemSchema,
+        melody: hostedStudioHudStemSchema,
+        voice: hostedStudioHudStemSchema,
+        fx: hostedStudioHudStemSchema,
+    }),
+    muted: z.array(hudTrackIdSchema),
+    soloed: z.array(hudTrackIdSchema),
+});
+export type HostedStudioHudStems = z.infer<typeof hostedStudioHudStemsSchema>;
+
+const hostedCodeTrackStateSchema = z.strictObject({
+    active: z.boolean(),
+    muted: z.boolean(),
+    gain: z.number().min(0).max(1.5),
+});
+
+const hostedHudQueuedMoveSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    targetBar: z.number().int().nonnegative(),
+    beat: z.number().min(1).max(16),
+    kind: z.enum(['code', 'mixer', 'deck', 'stem', 'transition', 'bundle']),
+    label: z.string().max(160).optional(),
+    /** Additive: the takeStatus cue kind (`score`, `ramp`, `mixer`, `gate`, `slot`, `tempo`). */
+    cueKind: z.enum(HOSTED_CUE_KINDS).optional(),
+    leadBars: z.number().int().nonnegative().optional(),
+});
+
+const hostedStudioHudControllerHealthSchema = z.strictObject({
+    state: z.enum(['idle', 'running', 'tail', 'ended']),
+    performerActive: z.boolean(),
+    controlExpiresAt: z.number().int().nonnegative().nullable(),
+    pageVisible: z.boolean().nullable(),
+    workerClockActive: z.boolean().nullable(),
+    lateQueriesLastSec: z.number().int().nonnegative().nullable(),
+    timingRisk: z.boolean().nullable(),
+    concerns: z.array(z.string().max(80)),
+});
+export type HostedStudioHudControllerHealth = z.infer<typeof hostedStudioHudControllerHealthSchema>;
+
+const hostedStudioHudAudioHealthExtras = {
+    peakDbfs: hudDecibels.nullable(),
+    rmsDbfs: hudDecibels.nullable(),
+    ceilingDbfs: z.literal(-1),
+    headroomDb: z.number().nullable(),
+    overCeiling: z.boolean().nullable(),
+    dropouts: z.number().int().nonnegative().nullable(),
+    lowEndClash: z.boolean().nullable(),
+    concerns: z.array(z.string().max(80)),
+    source: z.enum(['speakerHealth', 'derived']).optional(),
+} as const;
+
+/** Full wire audioHealth: SpeakerHealthReport fields plus the additive level/headroom diagnostics. */
+export const hostedStudioHudAudioHealthSchema = speakerHealthSchema.extend(hostedStudioHudAudioHealthExtras);
+export type HostedStudioHudAudioHealth = z.infer<typeof hostedStudioHudAudioHealthSchema>;
+
+/** Contract-only audioHealth validator (additive fields optional), for validating a pure StudioHudV14. */
+const studioHudV14AudioHealthSchema = speakerHealthSchema.extend({
+    peakDbfs: hostedStudioHudAudioHealthExtras.peakDbfs.optional(),
+    rmsDbfs: hostedStudioHudAudioHealthExtras.rmsDbfs.optional(),
+    ceilingDbfs: hostedStudioHudAudioHealthExtras.ceilingDbfs.optional(),
+    headroomDb: hostedStudioHudAudioHealthExtras.headroomDb.optional(),
+    overCeiling: hostedStudioHudAudioHealthExtras.overCeiling.optional(),
+    dropouts: hostedStudioHudAudioHealthExtras.dropouts.optional(),
+    lowEndClash: hostedStudioHudAudioHealthExtras.lowEndClash.optional(),
+    concerns: hostedStudioHudAudioHealthExtras.concerns.optional(),
+    source: hostedStudioHudAudioHealthExtras.source,
+});
+
+const performerTelemetrySchema = z.strictObject({
+    intendedMoveNote: z.string().min(1).max(200).optional(),
+    postponedReason: z.string().min(1).max(200).optional(),
+    intent: performerIntentNoteSchema.optional(),
+});
+export type HostedPerformerTelemetry = z.infer<typeof performerTelemetrySchema>;
+
+/**
+ * Frozen-contract validator: a pure `StudioHudV14` object passes; the additive HUD fields are
+ * optional here so both the contract view and the full wire response validate.
+ */
+export const studioHudV14Schema = z.strictObject({
+    protocolVersion: z.literal('1.4'),
+    bar: z.number().int().nonnegative(),
+    beat: z.number().int().min(1).max(8),
+    meter: z.string().regex(/^\d{1,2}\/(4|8|16)$/),
+    bpm: z.number().min(40).max(240),
+    nextSafeBar: z.number().int().nonnegative(),
+    leadTimeMs: z.number().nonnegative(),
+    leadTimeBars: z.number().nonnegative(),
+    decks: z.strictObject({
+        A: hostedHybridDeckSnapshotSchema,
+        B: hostedHybridDeckSnapshotSchema,
+    }),
+    codeTracks: z.strictObject({
+        drums: hostedCodeTrackStateSchema,
+        bass: hostedCodeTrackStateSchema,
+        melody: hostedCodeTrackStateSchema,
+        voice: hostedCodeTrackStateSchema,
+        fx: hostedCodeTrackStateSchema,
+    }),
+    queuedMoves: z.array(hostedHudQueuedMoveSchema),
+    controller: controllerOwnershipViewSchema,
+    audioHealth: studioHudV14AudioHealthSchema,
+    ears: hearingV3SummarySchema.nullable(),
+    // Additive (optional here so a bare StudioHudV14 object also validates).
+    version: z.literal('1.4').optional(),
+    measuredAt: z.number().int().nonnegative().optional(),
+    leadTimeCutoffMs: z.number().nonnegative().optional(),
+    stems: hostedStudioHudStemsSchema.optional(),
+    controllerHealth: hostedStudioHudControllerHealthSchema.optional(),
+    performerTelemetry: performerTelemetrySchema.optional(),
+});
+
+/** Full wire schema returned by `hosted_studio_hud` (all additive fields present). */
+export const hostedStudioHudSchema = studioHudV14Schema.extend({
+    version: z.literal('1.4'),
+    measuredAt: z.number().int().nonnegative(),
+    leadTimeCutoffMs: z.number().nonnegative(),
+    stems: hostedStudioHudStemsSchema,
+    controllerHealth: hostedStudioHudControllerHealthSchema,
+    audioHealth: hostedStudioHudAudioHealthSchema,
+});
+
+/** The full wire response type; assignable to the frozen `StudioHudV14` contract. */
+export type HostedStudioHud = Omit<StudioHudV14, 'audioHealth'> & {
+    audioHealth: HostedStudioHudAudioHealth;
+    version: '1.4';
+    measuredAt: number;
+    leadTimeCutoffMs: number;
+    stems: HostedStudioHudStems;
+    controllerHealth: HostedStudioHudControllerHealth;
+    performerTelemetry?: HostedPerformerTelemetry;
+};
+
+const HUD_EQ_REST = { low: 1, mid: 1, high: 1 } as const;
+const HUD_STEM_REST = { muted: false, solo: false, gain: 1 } as const;
+
+function emptyHybridDeck(deck: 'A' | 'B', fader: number): HostedHybridDeckSnapshot {
+    return {
+        deck,
+        trackId: null,
+        title: null,
+        playing: false,
+        mode: 'stereo',
+        bpm: null,
+        effectiveBpm: null,
+        musicalKey: null,
+        camelotKey: null,
+        keyLock: false,
+        positionSec: 0,
+        durationSec: 0,
+        cueSec: null,
+        loopActive: false,
+        eq: { ...HUD_EQ_REST },
+        filter: 0,
+        fader,
+        stems: {
+            drums: { ...HUD_STEM_REST },
+            bass: { ...HUD_STEM_REST },
+            vocals: { ...HUD_STEM_REST },
+            other: { ...HUD_STEM_REST },
+        },
+        onAir: false,
+    };
+}
+
+function hybridDeckFromDj(deck: 'A' | 'B', djDeck: { assetId: string | null; playing: boolean; bpm: number | null }, crossfader: number): HostedHybridDeckSnapshot {
+    const fader = deck === 'A' ? 1 - crossfader : crossfader;
+    return {
+        ...emptyHybridDeck(deck, fader),
+        trackId: djDeck.assetId,
+        playing: djDeck.playing,
+        bpm: djDeck.bpm,
+        effectiveBpm: djDeck.bpm,
+        onAir: djDeck.playing,
+    };
+}
+
+function cloneHybridDeck(deck: HostedHybridDeckSnapshot): HostedHybridDeckSnapshot {
+    return {
+        ...deck,
+        eq: { ...deck.eq },
+        stems: {
+            drums: { ...deck.stems.drums },
+            bass: { ...deck.stems.bass },
+            vocals: { ...deck.stems.vocals },
+            other: { ...deck.stems.other },
+        },
+    };
+}
+
+function cueKindToMoveKind(kind: HostedTakeStatus['nextCues'][number]['kind']): 'code' | 'mixer' | 'deck' | 'stem' | 'transition' | 'bundle' {
+    if (kind === 'ramp' || kind === 'mixer') return 'mixer';
+    return 'code';
+}
+
+/**
+ * Compose the HUD from the paired project snapshot and the latest take status. Pure: no I/O and
+ * no mutation of either input. The caller (mcp.ts) supplies server time as `measuredAt`.
+ *
+ * Sources:
+ * - decks: takeStatus.hybrid (dj4Contracts.HybridMasterSnapshot) when reported, else synthesized
+ *   from the shared DJ lane snapshot, else empty rest decks (the StudioHudV14 `decks` are required).
+ * - stems (additive): takeStatus.mix if present, else project.mixer; meters from takeStatus.levels,
+ *   Ears clarity from takeStatus.earsV3.
+ * - audioHealth: takeStatus.speakerHealth when reported, else derived from meters/hearing dropouts,
+ *   always with `source` saying which.
+ * - ears: takeStatus.earsV3 (v3 FOH summary) or null; the v1.3 `hearing` stays untouched.
+ */
+export function composeHostedStudioHud(
+    project: HostedSnapshotV12,
+    status: HostedTakeStatus,
+    args: HostedStudioHudArgs = {},
+    measuredAt: number = Date.now(),
+): HostedStudioHud {
+    const meter = status.meter ?? '4/4';
+    const lead = computeStudioHudLeadTime({
+        bar: status.bar,
+        beatInBar: status.beatInBar,
+        meter,
+        bpm: status.bpm,
+        ...(args.beatPhase !== undefined ? { beatPhase: args.beatPhase } : {}),
+    });
+
+    const mix = status.mix;
+    const mixer = project.mixer;
+    const tone = mix?.tone ?? mixer?.tone;
+    const earsV3 = status.earsV3 ?? null;
+    const hearing = status.hearing;
+
+    const stems = {} as Record<(typeof STUDIO_TRACKS)[number], HostedStudioHudStem>;
+    const mutedTracks: Array<(typeof STUDIO_TRACKS)[number]> = [];
+    const soloedTracks: Array<(typeof STUDIO_TRACKS)[number]> = [];
+    const codeTracks = {} as Record<(typeof STUDIO_TRACKS)[number], { active: boolean; muted: boolean; gain: number }>;
+    const anySolo = mix ? mix.soloed.length > 0 : Boolean(mixer && STUDIO_TRACKS.some((track) => mixer.tracks[track]?.solo));
+    for (const track of STUDIO_TRACKS) {
+        const mixerTrack = mixer?.tracks[track];
+        const gain = mix ? mix.stems[track] : mixerTrack ? mixerTrack.gain : null;
+        const codeGain = gain ?? 1;
+        const isMuted = mix ? mix.muted.includes(track) : mixerTrack?.muted ?? false;
+        const isSoloed = mix ? mix.soloed.includes(track) : mixerTrack?.solo ?? false;
+        if (isMuted) mutedTracks.push(track);
+        if (isSoloed) soloedTracks.push(track);
+        const stripTone = tone ? tone[track as keyof typeof tone] : undefined;
+        const level = status.levels?.tracks?.[track] ?? mixer?.levels?.tracks?.[track];
+        const heard = hearing?.stems?.[track];
+        stems[track] = {
+            gain,
+            muted: isMuted,
+            soloed: isSoloed,
+            tone: stripTone && Object.keys(stripTone).length > 0 ? ({ ...stripTone } as Record<string, number>) : null,
+            peakDbfs: level?.peakDbfs ?? null,
+            rmsDbfs: level?.rmsDbfs ?? null,
+            clearPct: heard?.clear ?? null,
+            loudnessLufs: heard?.loudness ?? null,
+        };
+        const hasSource = (project.tracks[track] ?? '').trim().length > 0;
+        codeTracks[track] = {
+            active: hasSource && !isMuted && (!anySolo || isSoloed) && codeGain > 0,
+            muted: isMuted,
+            gain: codeGain,
+        };
+    }
+
+    const crossfader = project.dj?.crossfader ?? 0;
+    const decks = status.hybrid
+        ? { A: cloneHybridDeck(status.hybrid.deckA), B: cloneHybridDeck(status.hybrid.deckB) }
+        : project.dj
+          ? { A: hybridDeckFromDj('A', project.dj.decks.A, crossfader), B: hybridDeckFromDj('B', project.dj.decks.B, crossfader) }
+          : { A: emptyHybridDeck('A', 1), B: emptyHybridDeck('B', 0) };
+
+    const queuedMoves = status.nextCues.map((cue) => ({
+        requestId: cue.requestId,
+        targetBar: cue.targetBar,
+        beat: cue.beat ?? 1,
+        kind: cueKindToMoveKind(cue.kind),
+        ...(cue.label !== undefined ? { label: cue.label } : {}),
+        ...(cue.kind !== undefined ? { cueKind: cue.kind } : {}),
+        ...(cue.leadBars !== undefined ? { leadBars: cue.leadBars } : {}),
+    }));
+
+    const performerActive = status.performer?.active ?? false;
+    const controllerConcerns: string[] = [];
+    if (status.state === 'idle') controllerConcerns.push('take_idle');
+    else if (status.state !== 'running') controllerConcerns.push('take_not_running');
+    if (status.state === 'running' && !performerActive) controllerConcerns.push('no_performer_control');
+    if (status.pageVisible === false) controllerConcerns.push('page_hidden');
+    if (status.workerClockActive === false) controllerConcerns.push('worker_clock_inactive');
+    if (typeof status.lateQueriesLastSec === 'number' && status.lateQueriesLastSec > 0) controllerConcerns.push('late_queries');
+    if (status.timingRisk === true) controllerConcerns.push('timing_risk');
+
+    let controllerState: ControllerOwnershipView['state'];
+    if (status.state === 'idle') controllerState = 'idle';
+    else if (performerActive) controllerState = 'ai_active';
+    else if (status.pageVisible === false || status.workerClockActive === false || status.timingRisk === true) controllerState = 'disconnected_holding';
+    else controllerState = 'musician_override';
+    const controller: ControllerOwnershipView = {
+        state: controllerState,
+        ...(status.performer?.clientLabel !== undefined ? { clientLabel: status.performer.clientLabel } : {}),
+        ...(status.performer?.controlExpiresAt !== undefined ? { controlExpiresAt: status.performer.controlExpiresAt } : {}),
+    };
+
+    const peakDbfs = status.levels?.peakDbfs ?? null;
+    const rmsDbfs = status.levels?.rmsDbfs ?? null;
+    const dropouts = hearing?.dropouts ?? null;
+    const lowEndClash = hearing?.lowEndClash ?? null;
+    const overCeiling = peakDbfs === null ? null : peakDbfs > -1;
+    const headroomDb = peakDbfs === null ? null : roundHud(-1 - peakDbfs, 2);
+    const audioConcerns: string[] = [];
+    if (peakDbfs === null) audioConcerns.push('no_level_reading');
+    if (overCeiling === true) audioConcerns.push('peak_over_ceiling');
+    if (dropouts !== null && dropouts > 0) audioConcerns.push('audio_dropouts');
+    if (lowEndClash === true) audioConcerns.push('low_end_clash');
+
+    const derivedSpeakerHealth: SpeakerHealthReport = {
+        underrunCount: hearing?.dropouts ?? 0,
+        underrunTotalMs: 0,
+        lastUnderrunAtMs: null,
+        intentionalRestCount: 0,
+        captureMode: status.state === 'idle' ? 'off' : status.recording ? 'wav' : 'off',
+        latencyHintSec: 0.03,
+        status: overCeiling === true || (dropouts !== null && dropouts > 0) ? 'degraded' : 'healthy',
+    };
+    const speakerHealth = status.speakerHealth ?? derivedSpeakerHealth;
+    const audioHealth: HostedStudioHudAudioHealth = {
+        ...speakerHealth,
+        peakDbfs,
+        rmsDbfs,
+        ceilingDbfs: -1,
+        headroomDb,
+        overCeiling,
+        dropouts,
+        lowEndClash,
+        concerns: audioConcerns,
+        source: status.speakerHealth ? 'speakerHealth' : 'derived',
+    };
+
+    const telemetry: HostedPerformerTelemetry = {
+        ...(args.intendedMoveNote !== undefined ? { intendedMoveNote: args.intendedMoveNote } : {}),
+        ...(args.postponedReason !== undefined ? { postponedReason: args.postponedReason } : {}),
+        ...(args.intent !== undefined ? { intent: args.intent } : {}),
+    };
+
+    return {
+        protocolVersion: HOSTED_STUDIO_HUD_VERSION,
+        version: HOSTED_STUDIO_HUD_VERSION,
+        measuredAt,
+        leadTimeCutoffMs: lead.cutoffMs,
+        bar: lead.bar,
+        beat: lead.beat,
+        meter: lead.meter,
+        bpm: lead.bpm,
+        nextSafeBar: lead.nextSafeBar,
+        leadTimeMs: lead.leadTimeMs,
+        leadTimeBars: lead.leadTimeBars,
+        decks,
+        codeTracks,
+        queuedMoves,
+        controller,
+        audioHealth,
+        ears: earsV3,
+        stems: {
+            master: mix?.master ?? null,
+            tracks: stems,
+            muted: mutedTracks,
+            soloed: soloedTracks,
+        },
+        controllerHealth: {
+            state: status.state,
+            performerActive,
+            controlExpiresAt: status.performer?.controlExpiresAt ?? null,
+            pageVisible: status.pageVisible ?? null,
+            workerClockActive: status.workerClockActive ?? null,
+            lateQueriesLastSec: status.lateQueriesLastSec ?? null,
+            timingRisk: status.timingRisk ?? null,
+            concerns: controllerConcerns,
+        },
+        ...(Object.keys(telemetry).length > 0 ? { performerTelemetry: telemetry } : {}),
+    };
+}
+
+// ---------------------------------------------------------------------------------------------
+// MCP v1.4 — tool argument schemas and the 50 ms cue scheduling cutoff (DJ4.52–54).
+
+export const hostedCrateBrowseArgsSchema = z.strictObject({
+    /** Optional explicit grant id; when omitted the single shared grant in the take status is used. */
+    grantId: z.string().min(1).max(80).optional(),
+    limit: z.number().int().min(1).max(32).optional(),
+});
+export type HostedCrateBrowseArgs = z.infer<typeof hostedCrateBrowseArgsSchema>;
+
+export const hostedDeckPerformArgsSchema = z.strictObject({
+    requestId: hostedRequestIdSchema.optional(),
+    /** Idempotency key; when present it is used as the command requestId, so replays return the same receipt. */
+    idempotencyKey: hostedRequestIdSchema.optional(),
+    action: z.enum(['load', 'play', 'pause', 'cue', 'beatmatch', 'eq', 'filter', 'loop', 'stem', 'transition', 'stop', 'key_lock', 'mode', 'fader']),
+    deck: hostedDjDeckSchema.optional(),
+    trackId: z.string().min(1).max(120).optional(),
+    positionSec: z.number().min(0).max(7200).optional(),
+    band: z.enum(['low', 'mid', 'high']).optional(),
+    value: z.union([z.string().max(160), z.number(), z.boolean()]).optional(),
+    stem: z.enum([...DJ_STEM_IDS, 'all']).optional(),
+    stemAction: z.enum(HOSTED_V14_STEM_ACTIONS).optional(),
+    bars: z.union([z.literal(4), z.literal(8), z.literal(16), z.literal(32)]).optional(),
+    style: z.enum(DJ_TRANSITION_STYLES_V4).optional(),
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+    beatPhase: z.number().min(0).max(1).optional(),
+});
+export type HostedDeckPerformArgs = z.infer<typeof hostedDeckPerformArgsSchema>;
+
+export const hostedBundleScheduleArgsSchema = z.strictObject({
+    idempotencyKey: hostedRequestIdSchema,
+    targetBar: z.number().int().min(1).max(4096),
+    beat: liveBeatSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+    deckOps: z.array(hostedV14DeckOpSchema).min(1).max(16).optional(),
+    stemOps: z.array(hostedV14StemOpSchema).min(1).max(16).optional(),
+    transition: hostedV14TransitionSchema.optional(),
+    codeEdits: z.array(hostedV14CodeEditSchema).min(1).max(5).optional(),
+    mixerOps: z.array(hostedV14MixerOpSchema).min(1).max(8).optional(),
+}).refine((bundle) => Boolean(bundle.deckOps || bundle.stemOps || bundle.transition || bundle.codeEdits || bundle.mixerOps), {
+    message: 'A bundle needs at least one of deckOps, stemOps, transition, codeEdits or mixerOps.',
+});
+export type HostedBundleScheduleArgs = z.infer<typeof hostedBundleScheduleArgsSchema>;
+
+export const hostedCuePreviewArgsSchema = z.strictObject({
+    deck: hostedDjDeckSchema,
+    trackId: z.string().min(1).max(120).optional(),
+    action: z.enum(['load', 'play', 'cue', 'stop']),
+    positionSec: z.number().min(0).max(7200).optional(),
+    durationMs: z.number().int().min(50).max(8000).optional(),
+    stem: z.enum([...DJ_STEM_IDS, 'all']).optional(),
+    gain: z.number().min(0).max(1.5).optional(),
+});
+export type HostedCuePreviewArgs = z.infer<typeof hostedCuePreviewArgsSchema>;
+
+export const hostedCueReplaceArgsSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    idempotencyKey: hostedRequestIdSchema.optional(),
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+    source: z.string().min(1).max(32_768).optional(),
+    edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+    operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
+    ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    macro: z.enum(DJ_MACRO_IDS).optional(),
+    beatPhase: z.number().min(0).max(1).optional(),
+}).refine((replace) => replace.source !== undefined || replace.edits !== undefined || replace.operations !== undefined || replace.ramps !== undefined || replace.macro !== undefined, {
+    message: 'A cue replace needs a replacement move: source, edits, operations, ramps or macro.',
+});
+export type HostedCueReplaceArgs = z.infer<typeof hostedCueReplaceArgsSchema>;
+
+export const hostedCueCancelArgsSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    idempotencyKey: hostedRequestIdSchema.optional(),
+    beatPhase: z.number().min(0).max(1).optional(),
+});
+export type HostedCueCancelArgs = z.infer<typeof hostedCueCancelArgsSchema>;
+
+export interface CueSchedulingCutoffInput {
+    currentBar: number;
+    beatInBar: number;
+    meter?: string;
+    bpm: number;
+    targetBar: number;
+    beatPhase?: number;
+    cutoffMs?: number;
+}
+
+export interface CueSchedulingCutoff {
+    currentBar: number;
+    targetBar: number;
+    remainingMs: number;
+    /** True when the target bar boundary is at or inside the 50 ms cutoff: the move must not mutate the cue. */
+    withinCutoff: boolean;
+    cutoffMs: number;
+    barDurationMs: number;
+}
+
+/**
+ * Time from the current position to the boundary of `targetBar` (the bar's downbeat), using the
+ * same meter-aware clock as the HUD. `withinCutoff` is true when the boundary is <= cutoffMs away
+ * (or already passed). Replace/cancel are refused in that window; the original cue stays intact.
+ */
+export function computeCueSchedulingCutoff(input: CueSchedulingCutoffInput): CueSchedulingCutoff {
+    const lead = computeStudioHudLeadTime({
+        bar: input.currentBar,
+        beatInBar: input.beatInBar,
+        ...(input.meter !== undefined ? { meter: input.meter } : {}),
+        bpm: input.bpm,
+        ...(input.beatPhase !== undefined ? { beatPhase: input.beatPhase } : {}),
+    });
+    const cutoffMs = input.cutoffMs ?? HOSTED_STUDIO_HUD_CUTOFF_MS;
+    if (input.targetBar <= lead.bar) {
+        return { currentBar: lead.bar, targetBar: input.targetBar, remainingMs: 0, withinCutoff: true, cutoffMs, barDurationMs: lead.barDurationMs };
+    }
+    const remainingMs = roundHud(lead.remainingInBarMs + (input.targetBar - lead.bar - 1) * lead.barDurationMs, 2);
+    return {
+        currentBar: lead.bar,
+        targetBar: input.targetBar,
+        remainingMs,
+        withinCutoff: remainingMs <= cutoffMs,
+        cutoffMs,
+        barDurationMs: lead.barDurationMs,
+    };
+}
