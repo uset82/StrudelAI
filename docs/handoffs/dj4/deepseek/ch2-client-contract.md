@@ -49,7 +49,7 @@ Delivered first in `ee2f609`; this pass adds node-suite drift guards and example
 - Real ZCode, WorkBuddy, DeepSeek, Cursor, Claude Code, Codex or VS Code app sessions: **not run**. Configs are templates validated statically (or against the mock server for Cursor/VS Code) and the shared transport is verified. Untested is never support.
 - `hosted_take_control` direct behaviour: catalog membership only in this pass.
 - Real browser championship runs, real Demucs/generative engines, per-IDE model loops: not run.
-- `championship-rank.mjs` CLI flags (`--out`, `--md`, `--automated-only`) were not executed via CLI this pass; the ranking function and `--automated-only` option are tested.
+- `championship-rank.mjs` CLI flags (`--out`, `--md`, `--automated-only`) were not executed via CLI at CH2.08/CH2.14 delivery; **now verified** by W2 test 17 (post-acceptance, see `ds-ch2.md`). The ranking function and `--automated-only` option were already tested.
 - `AETHER_CHAMPIONSHIP_TOOL_NAMES` and `AETHER_CHAMPIONSHIP_R2_KEY_FILE` overrides are implemented but not exercised in W2; the R2 env override is verified, the default key file is verified.
 - Latency (`SegmentedLatencyBreakdown`) is computed by `live-cli timeline` from take logs; not embedded in tool receipts.
 

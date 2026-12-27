@@ -254,6 +254,8 @@ node tools/live-dj-bench/championship-rank.mjs --evidence evidence.json --out ra
   - `ballots`: `ChampionshipBlindBallot`-shaped (`ballotId`, `blindEntryId`, `judgeId`, `round`, five 0–20 dimensions or `listeningScore`, `allowTie`). Every judge in `judges` must have a ballot.
   - `originalWavSha256` is verified when present. `failedAttempt: true` marks an explicit failure.
 
+- **CLI verified (`test_dj4_deepseek_w2.ts`, test 17):** `--evidence <file> --out <json|md> --md <md>` produces the same result as the library and `--md` bytes equal stdout; `--automated-only` declares only the Technical title; non-comparable evidence exits **2** with the report still written; a missing `--evidence` exits **64** with usage on stderr.
+
 ### Recompute audit — `tools/live-dj-bench/recompute-audit.mjs`
 
 ```bash

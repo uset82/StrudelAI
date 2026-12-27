@@ -2884,3 +2884,81 @@ test('hosted_take_control over HTTP MCP: control scope required, idempotent rece
         await harness.close();
     }
 });
+
+// ── Championship ranker CLI (DS-W2 tooling, exercised before the pilot championship) ────────
+
+test('championship-rank CLI: --evidence/--out/--md, --automated-only, non_comparable exit 2 and usage error 64 match the library', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ds-w2-rank-cli-'));
+    const rankScript = join(REPO_ROOT, 'tools', 'live-dj-bench', 'championship-rank.mjs');
+    try {
+        // Same fixture as the library ranking test: A 90/70 -> overall 80.67; B 80/80 -> 80.00.
+        const evidence = buildRankEvidence(root, [
+            { key: 'a', model: 'Model A', ide: 'IDE A', rounds: fullSpec(90, 70) },
+            { key: 'b', model: 'Model B', ide: 'IDE B', rounds: fullSpec(80, 80) },
+        ]);
+        const evidencePath = join(root, 'evidence.json');
+        writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
+        const outJson = join(root, 'ranking.json');
+        const outMd = join(root, 'ranking.md');
+        const run = await runNodeCli([rankScript, '--evidence', evidencePath, '--out', outJson, '--md', outMd]);
+        assert.equal(run.code, 0, run.stderr);
+        const cliResult = JSON.parse(readFileSync(outJson, 'utf8'));
+        assert.equal(cliResult.status, 'ranked');
+        assert.equal(cliResult.mode, 'full');
+        assert.deepEqual(cliResult.titles.overall.entrants, ['a']);
+        assert.equal(cliResult.titles.overall.display, '80.67');
+        assert.equal(cliResult.entrants.find((e: any) => e.entrantKey === 'a').displayOverall, '80.67');
+        assert.equal(cliResult.entrants.find((e: any) => e.entrantKey === 'b').displayOverall, '80.00');
+        // stdout is the markdown report and --md writes the same bytes.
+        assert.match(run.stdout, /Overall Champion/);
+        assert.match(run.stdout, /80\.67/);
+        assert.equal(readFileSync(outMd, 'utf8'), run.stdout, '--md must match stdout');
+        // The CLI result equals the library result for the same evidence file.
+        const libResult = rankChampionshipAny(JSON.parse(readFileSync(evidencePath, 'utf8')), { baseDir: root });
+        assert.deepEqual(cliResult, libResult, 'CLI ranking must equal the library ranking');
+
+        // --automated-only: technical title only, no People's/Overall title, no Overall winner.
+        const autoEvidence = buildRankEvidence(root, [
+            { key: 'auto-low', rounds: { perfect_set: { technical: 70 }, live_challenge: { technical: 70 }, recovery_challenge: { technical: 70 } } },
+            { key: 'auto-high', rounds: { perfect_set: { technical: 90 }, live_challenge: { technical: 90 }, recovery_challenge: { technical: 90 } } },
+        ]);
+        const autoEvidencePath = join(root, 'auto-evidence.json');
+        writeFileSync(autoEvidencePath, `${JSON.stringify(autoEvidence, null, 2)}\n`);
+        const autoJson = join(root, 'auto-ranking.json');
+        const autoRun = await runNodeCli([rankScript, '--evidence', autoEvidencePath, '--out', autoJson, '--automated-only']);
+        assert.equal(autoRun.code, 0, autoRun.stderr);
+        const autoResult = JSON.parse(readFileSync(autoJson, 'utf8'));
+        assert.equal(autoResult.mode, 'automated-only');
+        assert.deepEqual(autoResult.titles.technical.entrants, ['auto-high']);
+        assert.equal(autoResult.titles.technical.score, 90);
+        assert.equal(autoResult.titles.overall, null);
+        assert.equal(autoResult.titles.peoples, null);
+        assert.equal(autoResult.winner.length, 0);
+        assert.match(autoRun.stdout, /automated-only/);
+        assert.match(autoRun.stdout, /listening not assessed/);
+        assert.equal(/Overall Champion \| \*\*/.test(autoRun.stdout), false);
+
+        // Non-comparable evidence: exit code 2, no winner/titles, and the report is still written.
+        const ncEvidence = buildRankEvidence(root, [
+            { key: 'v10', rounds: fullSpec(90, 70) },
+            { key: 'v11', rounds: fullSpec(90, 70, { perfect_set: { sigOverride: { rubricVersion: 'championship-v1.1' } } }) },
+        ]);
+        const ncEvidencePath = join(root, 'nc-evidence.json');
+        writeFileSync(ncEvidencePath, `${JSON.stringify(ncEvidence, null, 2)}\n`);
+        const ncJson = join(root, 'nc-ranking.json');
+        const ncRun = await runNodeCli([rankScript, '--evidence', ncEvidencePath, '--out', ncJson]);
+        assert.equal(ncRun.code, 2, `expected non_comparable exit 2, got ${ncRun.code}: ${ncRun.stderr}`);
+        const ncResult = JSON.parse(readFileSync(ncJson, 'utf8'));
+        assert.equal(ncResult.status, 'non_comparable');
+        assert.equal(ncResult.winner.length, 0);
+        assert.equal(ncResult.titles.overall, null);
+        assert.match(ncRun.stdout, /Non-comparable evidence/);
+
+        // Missing --evidence is a usage error (exit 64) with usage text on stderr.
+        const usageRun = await runNodeCli([rankScript]);
+        assert.equal(usageRun.code, 64);
+        assert.match(usageRun.stderr, /Usage: championship-rank\.mjs --evidence/);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
