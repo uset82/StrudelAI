@@ -96,7 +96,7 @@ import {
 export const HOSTED_RECONNECT_LEAD_MS = 1_000;
 
 /** DJ4.08: Meter- and tempo-aware reconnect state for the latest snapshot. */
-function computeReconnectState(
+export function computeReconnectState(
     takeStatus: HostedTakeStatus | undefined,
     controllerState: ControllerOwnershipView['state'],
 ): {
