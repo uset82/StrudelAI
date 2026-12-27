@@ -1,10 +1,10 @@
 # Studio Hosted MCP — v1.4 Specification & Client Contract (DJ4.27)
 
-**Status:** v1.4 Wave 1 published (2026-12-27, `deepseek`, DS-W1). `hosted_studio_hud` is implemented and
-tested. The remaining v1.4 commands are **specified here and planned for DS-W2** and are explicitly
-marked `planned`. Anything marked `implemented` is exercised by `test_dj4_deepseek_w1.ts` or an
-existing hosted test; anything `planned` is **not** yet available and must not be reported as
-supported by a client.
+**Status:** v1.4 **fully implemented** (2026-12-27, `deepseek`, DS-W1 + DS-W2). All seven v1.4
+tools are live in `HOSTED_MCP_TOOLS` (32 tools total) and exercised by `test_dj4_deepseek_w1.ts`
+and `test_dj4_deepseek_w2.ts`; `test_dj4_deepseek_w2.ts` also runs HTTP-MCP / stdio / CLI parity
+against the real hosted route. The companion versioned client contract lives in
+`tools/studio-hosted/contract.mjs` and `docs/STUDIO_CLIENT_CONTRACT.md`.
 
 **Sources of truth (import, never copy):**
 
@@ -15,6 +15,7 @@ supported by a client.
 | MCP tool catalog (`HOSTED_MCP_TOOLS`), JSON-RPC handling, dispatch | `src/lib/studio/hosted/mcp.ts` |
 | Session, scope, rate-limit, audit behaviour | `src/lib/studio/hosted/{types,service}.ts` |
 | Existing client tooling | `tools/studio-hosted/{mcp-server,live-cli,http-client,contract}.mjs`, `docs/handoffs/PROMPT_DEEPSEEK.md` |
+| Versioned client contract (CH2.08) | `docs/STUDIO_CLIENT_CONTRACT.md`, `tools/studio-hosted/contract.mjs` (`CLIENT_CONTRACT_VERSION`, `V14_CONTRACT_EXAMPLES`, `validateV14ToolArgs`) |
 
 ---
 
@@ -23,15 +24,20 @@ supported by a client.
 | Constant | Value | Meaning |
 | --- | --- | --- |
 | `HOSTED_MCP_CONTRACT_VERSION` (`mcp.ts`) | `"1.4"` | Tool-surface contract version. Additive to v1.0–v1.3. |
+| `CLIENT_CONTRACT_VERSION` (`contract.mjs`) | `"1.4"` | Client-side version constant; `validateClientContractVersion()` refuses unknown versions. |
 | `hosted_studio_hud` response `protocolVersion` / `version` | `"1.4"` | Identifies the HUD contract on the wire. |
 | `HOSTED_MCP_SERVER_INFO` | `{ name: "strudel-studio-hosted", version: "0.3.0" }` | Server identity; `version` is the server semver, not the tool surface. `hosted_help.serverVersion` remains `"0.3.0"`. |
 | `SUPPORTED_MCP_PROTOCOL_VERSIONS` | `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05` | MCP JSON-RPC protocol negotiation (unchanged). |
 | `HOSTED_CONTRACT_V12` (`hostedLanes.ts`) | `"1.2"` | Hosted snapshot / sync wire contract; untouched by v1.4. |
 
 **Compatibility promise:** every v1.0–v1.3 tool keeps its name, scope, arguments, limits and
-response shape. v1.4 adds `hosted_studio_hud` (26th tool) and optional fields
-(`earsV3`, `speakerHealth`, `hybrid` on `HostedTakeStatus`); the v1.3 `hearing` / `soundReadingSchema`
-stay strict and unchanged. Clients must ignore unknown additive fields.
+response shape. v1.4 adds seven tools (tools 26–32: `hosted_studio_hud`, `hosted_crate_browse`,
+`hosted_cue_preview`, `hosted_deck_perform`, `hosted_bundle_schedule`, `hosted_cue_replace`,
+`hosted_cue_cancel`) and optional fields (`earsV3`, `speakerHealth`, `hybrid`, `crateShare` on
+`HostedTakeStatus`); the v1.3 `hearing` / `soundReadingSchema` stay strict and unchanged. No new
+`HostedCommand` **type string** was added: v1.4 operations travel in an optional `v14` envelope on
+the existing `{type:"perform"}` command, so `service.ts`'s exhaustive switch is unchanged.
+Clients must ignore unknown additive fields.
 
 ---
 
@@ -51,7 +57,7 @@ stay strict and unchanged. Clients must ignore unknown additive fields.
   and `hosted_pair_redeem` work. Every other tool returns `not_paired` (401).
 - **Read-only tool guarantee:** `hosted_studio_hud` never schedules, acks, mutates or starts audio.
 
-### 2.1 Scope per tool (v1.4 catalogue, 26 tools)
+### 2.1 Scope per tool (v1.4 catalogue, 32 tools)
 
 | Tool | Status | Required scope | Read-only |
 | --- | --- | --- | --- |
@@ -81,15 +87,15 @@ stay strict and unchanged. Clients must ignore unknown additive fields.
 | `hosted_rehearse` | implemented (v1.3) | `read` | no (in-memory rehearsal only) |
 | `hosted_help` | implemented (v1.2) | none | yes |
 | **`hosted_studio_hud`** | **implemented (v1.4, DS-W1)** | **`read`** | **yes** |
-| `hosted_crate_browse` | planned (DS-W2) | `read` | yes |
-| `hosted_cue_preview` | planned (DS-W2) | `read` | no (isolated preview only) |
-| `hosted_deck_perform` | planned (DS-W2) | `control` | no |
-| `hosted_bundle_schedule` | planned (DS-W2) | `control` | no |
-| `hosted_cue_replace` / `hosted_cue_cancel` | planned (DS-W2) | `perform` | no |
+| **`hosted_crate_browse`** | **implemented (v1.4, DS-W2)** | **`read`** | **yes** |
+| **`hosted_cue_preview`** | **implemented (v1.4, DS-W2)** | **`read`** | **no (isolated preview only; never touches the master)** |
+| **`hosted_deck_perform`** | **implemented (v1.4, DS-W2)** | **`control`** | **no** |
+| **`hosted_bundle_schedule`** | **implemented (v1.4, DS-W2)** | **`control`** | **no** |
+| **`hosted_cue_replace` / `hosted_cue_cancel`** | **implemented (v1.4, DS-W2)** | **`perform`** | **no** |
 
-`hosted_help.tools` is kept 1-to-1 with `tools/list`; v1.4 adds
-`{ name: "hosted_studio_hud", scopes: ["read"], since: "1.4" }` inside `mcp.ts` so the
-service-owned catalogue does not need editing.
+`hosted_help.tools` is kept 1-to-1 with `tools/list`; v1.4 adds the seven
+`{ name, scopes: [...], since: "1.4" }` entries inside `mcp.ts` so the service-owned catalogue
+does not need editing.
 
 ---
 
@@ -283,36 +289,60 @@ schemas require every field listed in §5.2 and in `dj4Contracts.ts`.)
 
 ---
 
-## 6. Planned v1.4 commands (DS-W2 — specified, not yet implemented)
+## 6. Implemented v1.4 commands (DS-W2)
 
-These are frozen here so clients, tests and the spec agree before DS-W2. They require the
-implemented Wave-1 crate manifest (`src/lib/dj/crateManifest.ts`) and hybrid engine (WorkBuddy).
+All six additions are live. Their argument objects are strict zod schemas in `hostedLanes.ts`
+(`hosted*ArgsSchema`); copy-pasteable valid examples are exported as `V14_CONTRACT_EXAMPLES` in
+`tools/studio-hosted/contract.mjs` and checked against those schemas by `test_dj4_deepseek_w2.ts`.
 
 | Command | Scope | Arguments (limits) | Response fields |
 | --- | --- | --- | --- |
-| `hosted_crate_browse` | `read` | `grantId?` (<=80), `limit?` 1..32. Grant is created by the musician for named `trackIds`; browse never follows sync or filesystem changes. | `{ contentTrust: "untrusted-data-display-only", crateId, grantId, tracks: [{ trackId (trk_…), title, artist, bpm, downbeatSec, durationSec, musicalKey, camelotKey, integratedLufs, cuePointsSec[], stems: DjStemId[], license }] }`. Never a local path. Revoked/expired → `grant_revoked` / `grant_expired` with no crate data. |
-| `hosted_deck_perform` | `control` | `requestId?`, `action: load \| cue_preview_ready \| play \| pause \| cue \| beatmatch \| eq \| filter \| loop \| stem \| transition \| stop`, `deck?: A\|B`, `trackId?`, `band?: low\|mid\|high`, `value?`, `stem?: drums\|bass\|vocals\|other\|all`, `stemAction?: mute\|solo\|gain\|restore`, `bars?: 4\|8\|16\|32`, `style?: eq_bass_swap\|filter_blend\|dub_echo_out\|hard_cut\|loop_roll_build\|spinback`, `idempotencyKey?` (<=80). | `{ requestId, action, deck?, status: "scheduled" \| "applied" \| "rejected", reason?, targetBar?, actualBar?, deckSnapshot? }`; `load` only on an idle deck; `cue` is private and must not reach the master. |
-| `hosted_cue_preview` | `read` | `deck: A\|B`, `trackId?`, `action: load\|play\|cue\|stop`, `positionSec?` ≥0, `durationMs?` <= 8000, `stem?`, `gain?` 0..1.5 | `{ previewId, deck, action, isolated: true, masterBleed: false, durationMs, peakDbfs?, rmsDbfs? }`; never touches the audience mix and cannot be scheduled by control. |
-| `hosted_bundle_schedule` | `control` | `idempotencyKey` 1..80, `targetBar` 1..4096, `beat?` 1..8.75, `label?` <=160, `deckOps?` <=16, `stemOps?` <=16, `transition?` `{from: A\|B, bars: 4\|8\|16\|32, style: 6 enum}`, `codeEdits?` 1..5 `{trackId, source<=4096}`, `mixerOps?` <=8 `{trackId, control, value, durationBars<=256}` (`AtomicBundleScheduleInput`). | **Atomic:** every item is validated before any reaches the live mix; any invalid item → `422`/`409` error with a per-item `issues[]` and **zero changes applied**. Success: `{ requestId, idempotencyKey, status: "scheduled", targetBar, accepted: true, bundle, latency: SegmentedLatencyBreakdown }`. Replays return the same receipt. |
-| `hosted_cue_replace` | `perform` | `requestId` (1..80), `targetBar` 1..4096, `beat?`, replacement move (`edits?`, `operations?`, `ramps?`, `label?`), `idempotencyKey?`. | `{ requestId, status: "scheduled" \| "rejected", targetBar, replacedRequestId?, reason? }`. Cutoff is **50 ms before the target bar boundary**: before → replaces; at/after → `cue_locked` (or `late`), never a silent drop; old cue remains intact on rejection. |
-| `hosted_cue_cancel` | `perform` | `requestId` (1..80), `idempotencyKey?`. | `{ requestId, status: "cancelled" \| "rejected", cancelledAtBar?, leadTimeMs?, reason? }`; same ±50 ms cutoff; idempotent repeat returns the same result. |
-| `hosted_take_control` `go_back` | `control` | existing (`action: "go_back"`) | Existing safe recovery: return to the musician's last saved stable loop; audio never gaps. |
+| `hosted_crate_browse` | `read` | `grantId?` (1..80), `limit?` 1..32. Reads the crate the musician explicitly put in `takeStatus.crateShare` (`{crate, grant}`); no sync/filesystem following. | `{ ok: true, crateId, title, grantId, grantedBy, issuedAt, expiresAt, contentTrust: "untrusted-data-display-only", noLocalPaths: true, tracks: [{ trackId (trk_…), title, artist, bpm, downbeatMs, durationMs, key:{root,mode,camelot}, loudnessLufs, cuePoints[{id,bar,ms,label}], beatgridLength, stems[], license:{id,name}, tags[], provenance }], totalTracks }`. Never a local path or filename. Unshared → `crate_not_shared` (409); wrong grantId → `grant_not_found` (404); revoked/expired → `grant_revoked` / `grant_expired` (409) with no crate data. |
+| `hosted_cue_preview` | `read` | `deck: A\|B`, `trackId?` (must be in the shared crate when present), `action: load\|play\|cue\|stop`, `positionSec?` 0..7200, `durationMs?` 50..8000, `stem? drums\|bass\|vocals\|other\|all`, `gain?` 0..1.5. | `{ previewId: "prev_<16 hex>" (deterministic for the same args), deck, trackId, action, positionSec, durationMs, stem, gain, isolated: true, bus: "prelisten", masterBleed: false, audibleInMaster: false, status: "accepted" }`. Never schedules a command and never touches the master. |
+| `hosted_deck_perform` | `control` | `requestId?`, `idempotencyKey?`, `action: load\|play\|pause\|cue\|beatmatch\|eq\|filter\|loop\|stem\|transition\|stop\|key_lock\|mode\|fader`, `deck? A\|B` (required except `stop`), `trackId?` (load), `band? low\|mid\|high` + numeric `value` (eq), numeric `value` (filter), `stem` + `stemAction: mute\|solo\|gain\|restore` (stem), `bars: 4\|8\|16\|32` + `style` (transition), `targetBar?` 1..4096, `beat?`, `label?` ≤160, `beatPhase?` 0..1. | Receipt `{ requestId, status: "pending" \| ..., targetBar?, expiresAt, idempotencyKey, action, deck, ... }`. Emits ONE `{type:"perform", targetBar, v14:{kind:"bundle", deckOps?/stemOps?/transition?}}`. `stop` stops both decks. Omitting `targetBar` uses the HUD's `nextSafeBar` for the current take status. |
+| `hosted_bundle_schedule` | `control` | `idempotencyKey` 1..80 (required), `targetBar` 1..4096 (required), `beat?` 1..8.75, `label?` ≤160, `deckOps?` 1..16 `{deck, action, value?, band?}`, `stemOps?` 1..16 `{deck, stem, action, value?}`, `transition?` `{from, bars, style}`, `codeEdits?` 1..5 `{trackId, source≤4096}`, `mixerOps?` 1..8 `{trackId, control, value, durationBars?}` (value validated by `isMixValue`). At least one item required. | **Atomic:** the whole zod schema is validated before the store is touched; any invalid item → `invalid_input` (400) with **zero commands stored** (proved by `hosted_command_status` → `request_not_found` and by the next sync delivering nothing new). Success: one `perform.v14` bundle command; receipt `{requestId, status, targetBar, expiresAt, idempotencyKey, bundle: <args>}`. Same key + same payload → same receipt; same key + different payload → `request_conflict` (409). |
+| `hosted_cue_replace` | `perform` | `requestId` (the queued cue, 1..80), `idempotencyKey?`, `targetBar?` (defaults to the queued target), `beat?`, `label?` ≤160, replacement move: `source?` ≤32768 or `edits?` 1..5 or `operations?` 1..8 or `ramps?` 1..5 or `macro?`. `beatPhase?` 0..1 refines the scheduling clock. | Cutoff is **50 ms before the target bar boundary** (`computeCueSchedulingCutoff`). At/inside 50 ms → `cue_locked` (409), nothing stored and the original cue untouched. Missing/expired cue → `cue_not_found` (404). Success: receipt `{requestId, status, targetBar, expiresAt, idempotencyKey, replacedRequestId, leadTimeMs}` and ONE `{type:"perform", targetBar, v14:{kind:"cue_control", action:"replace", targetRequestId, source?/edits?/operations?/ramps?/macro?}}`. Replaying the same `idempotencyKey` returns the existing receipt (`replay: true`) even after the cue left `nextCues`. |
+| `hosted_cue_cancel` | `perform` | `requestId` (the queued cue, 1..80), `idempotencyKey?`, `beatPhase?` 0..1. | Same 50 ms cutoff; at/inside → `cue_locked` (409), original untouched; missing → `cue_not_found` (404). Success: delegates to the existing cue-cancel command path → `{type:"cue", action:"cancel", cueId:<queued requestId>}` with `requestId = idempotencyKey \|\| "cancel-<queued>"`; receipt `{requestId, status, expiresAt, idempotencyKey, cancelledRequestId, targetBar, leadTimeMs}`. Repeating (with or without the default id) returns the same receipt (`replay: true`). |
 
-**Idempotency (planned DS-W2):** every mutating v1.4 command accepts `idempotencyKey` (<=80);
-duplicate submissions, slow model responses and interrupted tool calls return the original receipt
-and never repeat a move. Keys are scoped to the paired session.
+**No new `HostedCommand` type string (important for cross-lane compatibility).** v1.4 deck, stem,
+transition, bundle and cue-control operations are carried in an optional `v14` envelope on the
+existing `perform` command (`hostedPerformCommandSchema.v14`, a discriminated union on
+`kind: "bundle" | "cue_control"`). `HostedCommandV12` and `service.ts`'s exhaustive switch are
+unchanged; the browser/WorkBuddy perform path receives `command.v14` inside the ordinary perform
+delivery and can ack it with the normal `commandAck`/`commandUpdate` flow. `hosted_cue_cancel`
+still uses the existing `cue` command. `expectsCommandUpdate()` was widened to every
+`take_control` action (start/stop/save_loop/go_back) so startup take-control moves can report
+`applied` directly from `scheduled` without `invalid_ack`.
 
-**Segmented latency (planned DS-W2):** responses that claim an audible outcome include
-`latency: { modelThinkMs, ideTransportMs, engineScheduleDelayMs, audibleVerifyMs, unmeasuredMs }`
-(`dj4Contracts.SegmentedLatencyBreakdown`). Unknown segments are `null`, **never 0**; the segments
-must cover the interval from request to verified audible change or name what was unmeasured.
+**Idempotency and delivery.** `idempotencyKey` (≤80) is the command `requestId` for the v1.4
+commands; keys are scoped to the paired session. Identical retries return the original receipt
+(`status`, `expiresAt`, `targetBar`); the same key with a different command → `request_conflict`
+(409). Control-scope commands return their own receipt directly (a control-only pairing cannot
+call the perform-scope `hosted_command_status`). Delivery to the browser is **at-least-once until
+acked**: repeated owner syncs may repeat unacknowledged commands with the same `requestId`, and
+`commandAck` (armed) followed by `commandUpdate` (applied, actualBar) moves the receipt to
+`applied`. This is what makes an interrupted tool call safe to retry: the browser dedupes by
+requestId and the server never creates a second command.
 
-**CLI / stdio parity (DS-W2):** `tools/studio-hosted/mcp-server.mjs` and `live-cli.mjs` expose the
-same tools; Wave-2 adds dedicated CLI aliases (`live-cli hud`, `live-cli crate`, `live-cli deck`,
-`live-cli bundle`) and a parity test that runs the same deck transition, live Strudel edit and
-combined monitoring check through (1) `hosted/mcp.ts`, (2) the stdio bridge and (3) the CLI.
-`live-cli call --tool hosted_studio_hud --args '{"intendedMoveNote":"…"}'` is the generic entry
-point.
+**Segmented latency (CH2.12).** `live-cli timeline --log <take-log.json> [--json]` computes the
+frozen `dj4Contracts.SegmentedLatencyBreakdown` (`modelThinkMs`, `ideTransportMs`,
+`engineScheduleDelayMs`, `audibleVerifyMs`, `unmeasuredMs`) from a saved take log, in ms and bars
+(meter-aware; tempo counts quarter notes), plus rejected actions, retries, recovery time and user
+interventions. Unknown segments are `null` / `missing` and `unmeasuredMs` stays `null` unless every
+other bucket is known — missing is **never** 0. Tool receipts do not embed `latency` themselves:
+the server has no model-thinking or audible-verification timestamps; that evidence comes from the
+take log (browser timeline instrumentation) and is computed by the CLI. Accepted event kinds and
+aliases are documented at the top of `computeTimelineReport` in `live-cli.mjs`.
+
+**CLI / stdio parity (CH2.09).** `tools/studio-hosted/mcp-server.mjs` auto-detects a real hosted
+`/api/studio/v1/mcp` endpoint on `initialize` and proxies every JSON-RPC method (`tools/list`,
+`tools/call`, resources/prompts) to it, keeping the MCP session id in memory; on a legacy REST-only
+mock server it falls back to its original REST client. The CLI bridge and aliases expose the same
+tools: `live-cli hud`, `crate`, `preview`, `deck`, `bundle`, `cue-replace`, `cue-cancel`, `timeline`
+(plus generic `call --tool ...`). `test_dj4_deepseek_w2.ts` runs the same HUD, deck transition,
+Strudel bundle, crate browse, preview and cue cancel through (1) HTTP MCP SDK client, (2) the stdio
+bridge and (3) `live-cli serve-remote` + CLI, and compares normalized receipts, delivered commands
+and HUD views.
 
 ---
 
@@ -323,15 +353,37 @@ point.
   `StudioHudV14` conformance (compile-time + `studioHudV14Schema`/`hostedStudioHudSchema` parse);
   all meter/cutoff values in §5.3; hybrid override; speaker-health source and derived fallbacks.
 - `test_studio_hosted_mcp.ts` is the existing v1.0–v1.3 contract suite. It asserts the 25-tool
-  list/count; Antigravity updates those two assertions to 26 at Gate 1 integration (DS-W1 does not
-  edit that file).
-- `npx tsx --test test_dj4_deepseek_w1.ts` must stay green; `test_studio_hosted_v12.ts` must stay
-  unchanged and green (v1.2 contract untouched).
-- Client-side `tools/studio-hosted/contract.mjs` and `http-client.mjs` are guarded by their own
-  tests; Wave-2 updates them for the v1.4 commands and adds the parity test.
+  list/count; it was bumped to 26 at Gate 1 and must be bumped to **32** at Gate 2 (Antigravity
+  owns that file; DS-W1/DS-W2 do not edit it).
+- `test_dj4_deepseek_w2.ts` (DS-W2, 13 tests) validates: the 32-tool catalogue and `hosted_help`
+  parity; HUD / crate browse / isolated preview / deck perform / atomic bundle / cue replace &
+  cancel over the real hosted route (unpaired, revoked/expired/unshared grants, invalid bundle
+  storing nothing, 50 ms cutoff both sides, `cue_not_found`, scope enforcement, replay and
+  `request_conflict`); HTTP-MCP ↔ stdio ↔ CLI parity for HUD, deck transition, Strudel bundle,
+  crate browse, preview and cue cancel; championship tasks + sealed R2 envelope (no pre-reveal
+  leak, wrong key / tamper refused); R2 grading (pre-queue 0, muted 25, late 50, valid 100,
+  generic-volume 0, self-reports ignored, 1-to-1 matching, opposing dual); R3 recovery vs operator
+  rescue and offline-loop continuity-only; R1 perfect-set rubric; manifest / prompt hash / rotation
+  / clean-room / environment gates / reveal file / run extras; blind pack (-14.0 LUFS ±0.2,
+  anonymization, untouched originals, separate map, ties); adaptive ranking (84/80/78 → 80.67,
+  100 → 100.00, held evidence, ties, failed attempts, missing round, non-comparable,
+  automated-only); recompute audit determinism, cue boundaries, disputes, missing observations and
+  exit codes; CH2.08 contract examples vs server zod schemas; `live-cli timeline` buckets.
+- `npx tsx --test test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` must stay green;
+  `test_live_dj_arena_scorer.ts`, `test_live_dj_bench.ts`, `test_studio_hosted_lanes_contract.ts`
+  and `test_studio_hosted_v12.ts` must stay unchanged and green for the legacy rubrics/contracts.
+- Client-side `tools/studio-hosted/contract.mjs` (v1.4 constants, examples, client validation) and
+  `http-client.mjs` are guarded by their own tests plus the CH2.08 contract test. `mcp-server.mjs`
+  and `live-cli.mjs` keep their legacy mock-server tests green (16/16) alongside the new proxy mode
+  and CLI aliases.
+- **Not tested here:** real browser runs of the three championship tasks (no live Studio server /
+  audio device in this environment); real Demucs / generative engines for the crate (synthetic CC0
+  crossover stems are verified); real IDE clients (examples are schema-validated and the stdio/CLI
+  paths are exercised, but each IDE's own model loop is not).
 
 ## 8. Changelog
 
 | Date | Version | Change |
 | --- | --- | --- |
 | 2026-12-27 | 1.4 (DS-W1) | Adds `hosted_studio_hud` (`StudioHudV14` superset, 4/4 & 7/8 meter-aware lead time, 50 ms cutoff, `earsV3`, `speakerHealth`, `hybrid`, `PerformerIntentNote` telemetry); optional `earsV3`/`speakerHealth`/`hybrid` on `HostedTakeStatus`; v1.3 shapes unchanged. Spec also freezes the planned DS-W2 commands. |
+| 2026-12-27 | 1.4 (DS-W2) | Implements the six remaining v1.4 tools (32 total): `hosted_crate_browse`, `hosted_cue_preview`, `hosted_deck_perform`, `hosted_bundle_schedule`, `hosted_cue_replace`, `hosted_cue_cancel`; optional `crateShare` on `HostedTakeStatus`; `perform.v14` envelope (no new command type strings); 50 ms cue cutoff; idempotency/replay; `expectsCommandUpdate` widened to all `take_control` actions; stdio auto-proxy + CLI aliases; `live-cli timeline` with `SegmentedLatencyBreakdown`; `docs/STUDIO_CLIENT_CONTRACT.md` + `contract.mjs` v1.4 constants/examples/validation. |

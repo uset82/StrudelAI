@@ -21,7 +21,7 @@ import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
 import type { StudioDraftDiagnostic } from './strudelDraft';
 import { voicePresetPlanSchema, voiceSnapshotSchema } from './voicePlan';
 import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM } from '../dj/beatgrid';
-import { DJ_TRANSITION_STYLES_V4 } from '../dj/dj4Contracts';
+import { DJ_STEM_IDS, DJ_TRANSITION_STYLES_V4 } from '../dj/dj4Contracts';
 import type {
     ControllerOwnershipView,
     SpeakerHealthReport,
@@ -388,6 +388,12 @@ export const hostedTakeStatusSchema = z.strictObject({
     speakerHealth: speakerHealthSchema.optional(),
     /** DJ4.29 optional hybrid DJ + 4-stem deck snapshot (dj4Contracts.HybridMasterSnapshot). */
     hybrid: hostedHybridMasterSnapshotSchema.optional(),
+    /**
+     * DJ4.52 optional musician-shared crate for `hosted_crate_browse`: the sealed crate manifest
+     * and the explicit share grant. Both are validated by src/lib/dj/crateManifest.ts on read;
+     * the browser sends this only after the musician ticks "share this crate".
+     */
+    crateShare: z.strictObject({ crate: z.unknown().optional(), grant: z.unknown().optional() }).optional(),
     /** Live mid-set crowd request or curveball injected during Live DJ Arena runs. */
     crowdRequest: z.strictObject({
         id: hostedRequestIdSchema,
@@ -789,6 +795,135 @@ export const hostedPerformMoveSchema = z.strictObject({
 export type HostedPerformMove = z.infer<typeof hostedPerformMoveSchema>;
 
 /** Live DJ v2 Phase 5 + v1.3: Performer mode direct timed edit, DJ macro, or batched moves[] (opt-in control scope only). */
+// ---------------------------------------------------------------------------------------------
+// MCP v1.4 (DJ4.52–54): atomic bundles, cue replace/cancel and tool argument schemas.
+
+export const HOSTED_V14_TRANSITION_BARS = [4, 8, 16, 32] as const;
+export const HOSTED_V14_DECK_ACTIONS = ['load', 'play', 'pause', 'cue', 'loop', 'eq', 'filter', 'fader', 'key_lock', 'mode', 'beatmatch', 'stop'] as const;
+export const HOSTED_V14_STEM_ACTIONS = ['mute', 'solo', 'gain', 'restore'] as const;
+
+/** One deck operation inside an atomic bundle or a `hosted_deck_perform` call. */
+export const hostedV14DeckOpSchema = z.strictObject({
+    deck: hostedDjDeckSchema,
+    action: z.enum(HOSTED_V14_DECK_ACTIONS),
+    value: z.union([z.string().max(160), z.number(), z.boolean()]).optional(),
+    band: z.enum(['low', 'mid', 'high']).optional(),
+});
+export type HostedV14DeckOp = z.infer<typeof hostedV14DeckOpSchema>;
+
+export const hostedV14StemOpSchema = z.strictObject({
+    deck: hostedDjDeckSchema,
+    stem: z.enum([...DJ_STEM_IDS, 'all']),
+    action: z.enum(HOSTED_V14_STEM_ACTIONS),
+    value: z.union([z.number(), z.boolean()]).optional(),
+});
+export type HostedV14StemOp = z.infer<typeof hostedV14StemOpSchema>;
+
+export const hostedV14TransitionSchema = z.strictObject({
+    from: hostedDjDeckSchema,
+    bars: z.union([z.literal(4), z.literal(8), z.literal(16), z.literal(32)]),
+    style: z.enum(DJ_TRANSITION_STYLES_V4),
+});
+export type HostedV14Transition = z.infer<typeof hostedV14TransitionSchema>;
+
+export const hostedV14CodeEditSchema = z.strictObject({
+    trackId: z.enum(STUDIO_TRACKS),
+    source: z.string().min(1).max(4096),
+});
+
+export const hostedV14MixerOpSchema = z.strictObject({
+    trackId: z.enum(CODE_CHANNELS),
+    control: z.enum(MIX_CONTROLS),
+    value: z.number(),
+    durationBars: liveDurationSchema.optional(),
+}).superRefine((op, context) => {
+    if (!isMixValue(op.control, op.value)) {
+        context.addIssue({ code: 'custom', message: mixValueHint(op.control), path: ['value'] });
+    }
+    if (op.control === 'stutter' && op.durationBars !== undefined) {
+        context.addIssue({ code: 'custom', message: 'A stutter starts at once. Use forBeats for its length.', path: ['durationBars'] });
+    }
+});
+
+/**
+ * Atomic v1.4 bundle command. Mirrors dj4Contracts.AtomicBundleScheduleInput (deckOps, stemOps,
+ * transition, codeEdits, mixerOps) and is scheduled as ONE command at one target bar. The server
+ * validates every item before storing anything; any invalid item rejects the whole bundle.
+ */
+export const hostedV14BundleCommandSchema = z.strictObject({
+    type: z.literal('bundle'),
+    label: z.string().min(1).max(160).optional(),
+    timing: liveTimingSchema.optional(),
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    deckOps: z.array(hostedV14DeckOpSchema).min(1).max(16).optional(),
+    stemOps: z.array(hostedV14StemOpSchema).min(1).max(16).optional(),
+    transition: hostedV14TransitionSchema.optional(),
+    codeEdits: z.array(hostedV14CodeEditSchema).min(1).max(5).optional(),
+    mixerOps: z.array(hostedV14MixerOpSchema).min(1).max(8).optional(),
+}).refine((command) => command.targetBar !== undefined || command.timing !== undefined, {
+    message: 'A bundle needs targetBar or timing.', path: ['targetBar'],
+}).refine((command) => Boolean(command.deckOps || command.stemOps || command.transition || command.codeEdits || command.mixerOps), {
+    message: 'A bundle needs at least one of deckOps, stemOps, transition, codeEdits or mixerOps.',
+});
+export type HostedV14BundleCommand = z.infer<typeof hostedV14BundleCommandSchema>;
+
+/** Future-cue replace/cancel. Cutoff (50 ms before the target bar) is enforced before submission. */
+export const hostedV14CueControlCommandSchema = z.strictObject({
+    type: z.literal('cue_control'),
+    action: z.enum(['replace', 'cancel']),
+    targetRequestId: hostedRequestIdSchema,
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+    source: z.string().min(1).max(32_768).optional(),
+    edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+    operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
+    ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    macro: z.enum(DJ_MACRO_IDS).optional(),
+}).refine(
+    (command) => command.action === 'cancel' || command.source !== undefined || command.edits !== undefined || command.operations !== undefined || command.ramps !== undefined || command.macro !== undefined,
+    { message: 'A cue replace needs at least one of source, edits, operations, ramps or macro.' },
+);
+export type HostedV14CueControlCommand = z.infer<typeof hostedV14CueControlCommandSchema>;
+
+/**
+ * v1.4 operations travel in an optional `v14` envelope on the existing `perform` command type.
+ * This keeps the command union unchanged (every existing exhaustive switch, including the
+ * service's audit mapping, stays valid) while the server can still store, dedupe and deliver
+ * deck/stem/bundle and cue-replace operations atomically. `hosted_deck_perform`,
+ * `hosted_bundle_schedule` and `hosted_cue_replace` emit `{type:"perform", targetBar, v14:{…}}`.
+ */
+export const hostedV14PerformEnvelopeSchema = z.discriminatedUnion('kind', [
+    z.strictObject({
+        kind: z.literal('bundle'),
+        deckOps: z.array(hostedV14DeckOpSchema).min(1).max(16).optional(),
+        stemOps: z.array(hostedV14StemOpSchema).min(1).max(16).optional(),
+        transition: hostedV14TransitionSchema.optional(),
+        codeEdits: z.array(hostedV14CodeEditSchema).min(1).max(5).optional(),
+        mixerOps: z.array(hostedV14MixerOpSchema).min(1).max(8).optional(),
+    }).refine((envelope) => Boolean(envelope.deckOps || envelope.stemOps || envelope.transition || envelope.codeEdits || envelope.mixerOps), {
+        message: 'A bundle needs at least one of deckOps, stemOps, transition, codeEdits or mixerOps.',
+    }),
+    z.strictObject({
+        kind: z.literal('cue_control'),
+        action: z.enum(['replace', 'cancel']),
+        targetRequestId: hostedRequestIdSchema,
+        targetBar: z.number().int().min(1).max(4096).optional(),
+        beat: liveBeatSchema.optional(),
+        label: z.string().min(1).max(160).optional(),
+        source: z.string().min(1).max(32_768).optional(),
+        edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+        operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
+        ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+        macro: z.enum(DJ_MACRO_IDS).optional(),
+    }).refine(
+        (envelope) => envelope.action === 'cancel' || envelope.source !== undefined || envelope.edits !== undefined || envelope.operations !== undefined || envelope.ramps !== undefined || envelope.macro !== undefined,
+        { message: 'A cue replace needs at least one of source, edits, operations, ramps or macro.' },
+    ),
+]);
+export type HostedV14PerformEnvelope = z.infer<typeof hostedV14PerformEnvelopeSchema>;
+
 export const hostedPerformCommandSchema = z.strictObject({
     type: z.literal('perform'),
     label: z.string().min(1).max(160).optional(),
@@ -802,6 +937,8 @@ export const hostedPerformCommandSchema = z.strictObject({
     ramps: z.array(liveRampSchema).min(1).max(5).optional(),
     macro: z.enum(DJ_MACRO_IDS).optional(),
     moves: z.array(hostedPerformMoveSchema).min(1).max(16).optional(),
+    /** v1.4 atomic bundle or cue replace/cancel (see hostedV14PerformEnvelopeSchema). */
+    v14: hostedV14PerformEnvelopeSchema.optional(),
     bpm: z.number().int().min(40).max(240).optional(),
     bpmBars: liveDurationSchema.optional(),
     /** Only play the score into memory and report what it sounds like. Nothing is armed. */
@@ -811,12 +948,15 @@ export const hostedPerformCommandSchema = z.strictObject({
 }).refine(
     (cmd) => {
         const hasSingleAction = cmd.source !== undefined || cmd.edits !== undefined || cmd.operations !== undefined || cmd.ramps !== undefined || cmd.macro !== undefined || cmd.bpm !== undefined;
+        if (cmd.v14 !== undefined) {
+            return !hasSingleAction && cmd.moves === undefined && cmd.rehearse === undefined && cmd.anyway === undefined;
+        }
         if (cmd.moves !== undefined) {
             return !hasSingleAction && cmd.rehearse === undefined && cmd.anyway === undefined && cmd.targetBar === undefined && cmd.timing === undefined && cmd.beat === undefined && cmd.forBeats === undefined;
         }
         return hasSingleAction;
     },
-    { message: 'A perform command needs moves[] (with no top-level single-move fields) or at least one of source, edits, operations, ramps, macro, or bpm.' },
+    { message: 'A perform command needs moves[] (with no top-level single-move fields), a v14 envelope, or at least one of source, edits, operations, ramps, macro, or bpm.' },
 ).refine(
     (cmd) => cmd.targetBar !== undefined || (cmd.beat === undefined && cmd.forBeats === undefined),
     { message: 'beat and forBeats belong to targetBar. With timing, put them inside timing.', path: ['targetBar'] },
@@ -948,7 +1088,11 @@ export const hostedCommandReceiptSchemaV12 = z.strictObject({
 export function expectsCommandUpdate(command: HostedCommandV12) {
     return (command.type === 'dj' && command.action === 'perform_transition')
         || (command.type === 'cue' && command.action === 'arm')
-        || (command.type === 'take_control' && command.action === 'go_back')
+        // DJ4.07: start/stop/save_loop can run at startup before the browser ever arms them, so
+        // they may report `applied` directly from `scheduled`, exactly like go_back and perform.
+        // Widened from `go_back` only so startup take_control moves are never rejected as
+        // `invalid_ack` when they report progress.
+        || command.type === 'take_control'
         || command.type === 'slot_fill'
         || command.type === 'perform'
         || command.type === 'rehearse';
@@ -1637,5 +1781,134 @@ export function composeHostedStudioHud(
             concerns: controllerConcerns,
         },
         ...(Object.keys(telemetry).length > 0 ? { performerTelemetry: telemetry } : {}),
+    };
+}
+
+// ---------------------------------------------------------------------------------------------
+// MCP v1.4 — tool argument schemas and the 50 ms cue scheduling cutoff (DJ4.52–54).
+
+export const hostedCrateBrowseArgsSchema = z.strictObject({
+    /** Optional explicit grant id; when omitted the single shared grant in the take status is used. */
+    grantId: z.string().min(1).max(80).optional(),
+    limit: z.number().int().min(1).max(32).optional(),
+});
+export type HostedCrateBrowseArgs = z.infer<typeof hostedCrateBrowseArgsSchema>;
+
+export const hostedDeckPerformArgsSchema = z.strictObject({
+    requestId: hostedRequestIdSchema.optional(),
+    /** Idempotency key; when present it is used as the command requestId, so replays return the same receipt. */
+    idempotencyKey: hostedRequestIdSchema.optional(),
+    action: z.enum(['load', 'play', 'pause', 'cue', 'beatmatch', 'eq', 'filter', 'loop', 'stem', 'transition', 'stop', 'key_lock', 'mode', 'fader']),
+    deck: hostedDjDeckSchema.optional(),
+    trackId: z.string().min(1).max(120).optional(),
+    positionSec: z.number().min(0).max(7200).optional(),
+    band: z.enum(['low', 'mid', 'high']).optional(),
+    value: z.union([z.string().max(160), z.number(), z.boolean()]).optional(),
+    stem: z.enum([...DJ_STEM_IDS, 'all']).optional(),
+    stemAction: z.enum(HOSTED_V14_STEM_ACTIONS).optional(),
+    bars: z.union([z.literal(4), z.literal(8), z.literal(16), z.literal(32)]).optional(),
+    style: z.enum(DJ_TRANSITION_STYLES_V4).optional(),
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+    beatPhase: z.number().min(0).max(1).optional(),
+});
+export type HostedDeckPerformArgs = z.infer<typeof hostedDeckPerformArgsSchema>;
+
+export const hostedBundleScheduleArgsSchema = z.strictObject({
+    idempotencyKey: hostedRequestIdSchema,
+    targetBar: z.number().int().min(1).max(4096),
+    beat: liveBeatSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+    deckOps: z.array(hostedV14DeckOpSchema).min(1).max(16).optional(),
+    stemOps: z.array(hostedV14StemOpSchema).min(1).max(16).optional(),
+    transition: hostedV14TransitionSchema.optional(),
+    codeEdits: z.array(hostedV14CodeEditSchema).min(1).max(5).optional(),
+    mixerOps: z.array(hostedV14MixerOpSchema).min(1).max(8).optional(),
+}).refine((bundle) => Boolean(bundle.deckOps || bundle.stemOps || bundle.transition || bundle.codeEdits || bundle.mixerOps), {
+    message: 'A bundle needs at least one of deckOps, stemOps, transition, codeEdits or mixerOps.',
+});
+export type HostedBundleScheduleArgs = z.infer<typeof hostedBundleScheduleArgsSchema>;
+
+export const hostedCuePreviewArgsSchema = z.strictObject({
+    deck: hostedDjDeckSchema,
+    trackId: z.string().min(1).max(120).optional(),
+    action: z.enum(['load', 'play', 'cue', 'stop']),
+    positionSec: z.number().min(0).max(7200).optional(),
+    durationMs: z.number().int().min(50).max(8000).optional(),
+    stem: z.enum([...DJ_STEM_IDS, 'all']).optional(),
+    gain: z.number().min(0).max(1.5).optional(),
+});
+export type HostedCuePreviewArgs = z.infer<typeof hostedCuePreviewArgsSchema>;
+
+export const hostedCueReplaceArgsSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    idempotencyKey: hostedRequestIdSchema.optional(),
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+    source: z.string().min(1).max(32_768).optional(),
+    edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+    operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
+    ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    macro: z.enum(DJ_MACRO_IDS).optional(),
+    beatPhase: z.number().min(0).max(1).optional(),
+}).refine((replace) => replace.source !== undefined || replace.edits !== undefined || replace.operations !== undefined || replace.ramps !== undefined || replace.macro !== undefined, {
+    message: 'A cue replace needs a replacement move: source, edits, operations, ramps or macro.',
+});
+export type HostedCueReplaceArgs = z.infer<typeof hostedCueReplaceArgsSchema>;
+
+export const hostedCueCancelArgsSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    idempotencyKey: hostedRequestIdSchema.optional(),
+    beatPhase: z.number().min(0).max(1).optional(),
+});
+export type HostedCueCancelArgs = z.infer<typeof hostedCueCancelArgsSchema>;
+
+export interface CueSchedulingCutoffInput {
+    currentBar: number;
+    beatInBar: number;
+    meter?: string;
+    bpm: number;
+    targetBar: number;
+    beatPhase?: number;
+    cutoffMs?: number;
+}
+
+export interface CueSchedulingCutoff {
+    currentBar: number;
+    targetBar: number;
+    remainingMs: number;
+    /** True when the target bar boundary is at or inside the 50 ms cutoff: the move must not mutate the cue. */
+    withinCutoff: boolean;
+    cutoffMs: number;
+    barDurationMs: number;
+}
+
+/**
+ * Time from the current position to the boundary of `targetBar` (the bar's downbeat), using the
+ * same meter-aware clock as the HUD. `withinCutoff` is true when the boundary is <= cutoffMs away
+ * (or already passed). Replace/cancel are refused in that window; the original cue stays intact.
+ */
+export function computeCueSchedulingCutoff(input: CueSchedulingCutoffInput): CueSchedulingCutoff {
+    const lead = computeStudioHudLeadTime({
+        bar: input.currentBar,
+        beatInBar: input.beatInBar,
+        ...(input.meter !== undefined ? { meter: input.meter } : {}),
+        bpm: input.bpm,
+        ...(input.beatPhase !== undefined ? { beatPhase: input.beatPhase } : {}),
+    });
+    const cutoffMs = input.cutoffMs ?? HOSTED_STUDIO_HUD_CUTOFF_MS;
+    if (input.targetBar <= lead.bar) {
+        return { currentBar: lead.bar, targetBar: input.targetBar, remainingMs: 0, withinCutoff: true, cutoffMs, barDurationMs: lead.barDurationMs };
+    }
+    const remainingMs = roundHud(lead.remainingInBarMs + (input.targetBar - lead.bar - 1) * lead.barDurationMs, 2);
+    return {
+        currentBar: lead.bar,
+        targetBar: input.targetBar,
+        remainingMs,
+        withinCutoff: remainingMs <= cutoffMs,
+        cutoffMs,
+        barDurationMs: lead.barDurationMs,
     };
 }

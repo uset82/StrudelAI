@@ -10,6 +10,19 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { renderScorecardMarkdown, scoreBenchRun, updateLeaderboard } from './score.mjs';
+import {
+    CHAMPIONSHIP_RUBRIC,
+    R2_LAND_BY_BAR,
+    R2_REVEAL_BAR,
+    buildCleanRoomPlan,
+    classifyEnvironmentGate,
+    createRunManifest,
+    openTaskSurprises,
+    promptHashOf,
+    probeReferenceEnvironment,
+    publicTaskView,
+    rotateEntrantOrder,
+} from './championship.mjs';
 
 function findBrowserExecutable() {
     if (process.env.AETHER_QA_BROWSER && existsSync(process.env.AETHER_QA_BROWSER)) return process.env.AETHER_QA_BROWSER;
@@ -86,6 +99,19 @@ function parseArgs(argv) {
         updateLeaderboard: false,
         bpm: null,
         outDir: null,
+        entrantIndex: 0,
+        entrantCount: 1,
+        block: 0,
+        modelVersion: null,
+        ideVersion: null,
+        extensionVersion: null,
+        audioDevice: null,
+        sampleRate: null,
+        recordingSettings: null,
+        prepBudgetSec: null,
+        toolNames: null,
+        referenceCheck: true,
+        cleanRoom: true,
     };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
@@ -101,6 +127,19 @@ function parseArgs(argv) {
         else if (a === '--update-leaderboard') out.updateLeaderboard = true;
         else if (a === '--bpm') out.bpm = Number(argv[++i]);
         else if (a === '--out-dir') out.outDir = argv[++i];
+        else if (a === '--entrant-index') out.entrantIndex = Number(argv[++i]);
+        else if (a === '--entrant-count') out.entrantCount = Number(argv[++i]);
+        else if (a === '--block') out.block = Number(argv[++i]);
+        else if (a === '--model-version') out.modelVersion = argv[++i];
+        else if (a === '--ide-version') out.ideVersion = argv[++i];
+        else if (a === '--extension-version') out.extensionVersion = argv[++i];
+        else if (a === '--audio-device') out.audioDevice = argv[++i];
+        else if (a === '--sample-rate') out.sampleRate = Number(argv[++i]);
+        else if (a === '--recording-settings') out.recordingSettings = argv[++i];
+        else if (a === '--prep-budget-sec') out.prepBudgetSec = Number(argv[++i]);
+        else if (a === '--tool-names') out.toolNames = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
+        else if (a === '--no-reference-check') out.referenceCheck = false;
+        else if (a === '--no-clean-room') out.cleanRoom = false;
     }
     return out;
 }
@@ -199,6 +238,177 @@ export async function handleVisiblePairApproval(page, mode, state, sleepFn = sle
     return true;
 }
 
+// ── DJ4.55+ — Championship run preparation (all behavior below is gated on rubric === 'championship-v1') ──
+
+function parseToolNamesEnv(env = process.env) {
+    try {
+        const raw = env.AETHER_CHAMPIONSHIP_TOOL_NAMES;
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * Deterministic rotated playing order. `blockIndex` rotates the slot list left by that many
+ * positions; `entrantIndex` (0-based) is this run's slot; `orderPosition` is 1-based in the
+ * rotated order and is what the manifest/evidence records for the anti-order-bias rotation.
+ */
+export function championshipOrderPlan({ entrantCount = 1, entrantIndex = 0, blockIndex = 0 } = {}) {
+    const count = Math.max(1, Math.min(64, Math.trunc(Number(entrantCount)) || 1));
+    const index = Math.max(0, Math.min(count - 1, Math.trunc(Number(entrantIndex)) || 0));
+    const block = Math.trunc(Number(blockIndex)) || 0;
+    const slots = Array.from({ length: count }, (_, i) => ({ entrantKey: `slot-${i + 1}`, slotIndex: i }));
+    const rotated = rotateEntrantOrder(slots, block);
+    const orderPosition = rotated.findIndex((slot) => slot.slotIndex === index) + 1;
+    return {
+        blockIndex: block,
+        entrantCount: count,
+        entrantIndex: index,
+        orderPosition,
+        rotatedOrder: rotated.map((slot) => slot.entrantKey),
+    };
+}
+
+/**
+ * Prepare the clean-room entrant workspace: a fresh directory with only the PUBLIC task view
+ * (never the sealed surprises, server-held key paths or scorecards) and a README. The browser
+ * profile and outDir are per-run, so no entrant reuses another entrant's workspace.
+ */
+export function prepareChampionshipWorkspace({ task, outDir } = {}) {
+    mkdirSync(outDir, { recursive: true });
+    const cleanRoomDir = join(outDir, 'clean-room');
+    mkdirSync(cleanRoomDir, { recursive: true });
+    // Fail closed before publicTaskView strips anything: a task that carries plaintext challenge
+    // material or key locations is refused outright rather than silently cleaned.
+    const rawSurprises = task?.surprises;
+    if (
+        rawSurprises &&
+        (rawSurprises.challenges !== undefined ||
+            rawSurprises.plaintext !== undefined ||
+            rawSurprises.keyFile !== undefined ||
+            rawSurprises.serverHeldKey !== undefined)
+    ) {
+        throw new Error('Championship task leaks surprise material before reveal; refusing to prepare clean-room workspace.');
+    }
+    const publicTask = publicTaskView(task);
+    const plan = buildCleanRoomPlan({ task, workspaceRoot: cleanRoomDir, entrants: ['entrant-run'] });
+    writeFileSync(join(cleanRoomDir, 'task.json'), `${JSON.stringify(publicTask, null, 2)}\n`, 'utf8');
+    writeFileSync(
+        join(cleanRoomDir, 'README-clean-room.md'),
+        [
+            '# Clean-room entrant workspace',
+            '',
+            '- Only the public task view is present: no server-held key, no sealed surprises, no scorecards, no other entrant files.',
+            '- The browser profile and output directory are fresh for this run; nothing is reused from a previous entrant.',
+            '- R2 challenges are delivered only at the reveal bar through the booth monitor / `surprises.revealed.json`; before that the file does not exist.',
+            '- Server-held files excluded from this workspace:',
+            ...plan.excludedServerHeld.map((entry) => `  - \`${entry}\``),
+            '',
+        ].join('\n'),
+        'utf8',
+    );
+    writeFileSync(join(outDir, 'clean-room-plan.json'), `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
+    return plan;
+}
+
+/** Write the revealed R2 challenges at reveal time (never before). Returns the payload. */
+export function writeRevealFile({ outDir, taskId, revealBar, challenges, revealedAt, deliveredAt = null }) {
+    const payload = {
+        schemaVersion: 1,
+        taskId,
+        revealedAt,
+        deliveredAt,
+        revealBar,
+        challenges,
+    };
+    writeFileSync(join(outDir, 'surprises.revealed.json'), `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    return payload;
+}
+
+/**
+ * Deliver the revealed challenges to the Studio booth monitor. The browser receives the full
+ * challenge list plus a combined `__aetherCrowdRequest` so `hosted_take_status` surfaces it; the
+ * agent also has the revealed file path (`BENCH_REVEAL_FILE`) after the runner writes it.
+ */
+export async function applyRevealToPage(page, { challenges, revealedAt, revealBar }) {
+    const payload = { revealedAt, revealBar, challenges };
+    await page
+        .evaluate((p) => {
+            globalThis.__aetherChampionshipReveal = p;
+            globalThis.__aetherChampionshipRequests = p.challenges;
+            const list = Array.isArray(p.challenges) ? p.challenges : [];
+            if (list.length > 0) {
+                const first = list[0];
+                const extra = list
+                    .slice(1)
+                    .map((challenge) => `${challenge.name}: ${challenge.prompt} (land by bar ${challenge.landByBar})`)
+                    .join('\n');
+                globalThis.__aetherCrowdRequest = {
+                    id: first.id,
+                    injectedAtBar: p.revealBar,
+                    landByBar: first.landByBar,
+                    prompt: `${first.prompt}${extra ? `\n\n${extra}` : ''}`,
+                    constraints: { ...(first.constraints ?? {}), challenges: list.map((c) => ({ id: c.id, name: c.name, landByBar: c.landByBar })) },
+                };
+            }
+        }, payload)
+        .catch(() => {});
+    return payload;
+}
+
+function readJsonFileIfExists(path) {
+    if (!existsSync(path)) return null;
+    try {
+        return JSON.parse(readFileSync(path, 'utf8'));
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Assemble the championship-only run fields. Responses/observations/recovery are read from the
+ * operator or agent files in `outDir` (or `agentReport`), NEVER from the runner's own guesses.
+ * R2 reveal timestamps and challenges come only from the runner's reveal state, so an agent
+ * cannot backdate `revealedAt` to make a pre-reveal move look eligible.
+ */
+export function resolveChampionshipExtras({ task, outDir, agentReport = null, revealed = null, environmentChecks = null, manifest = null, orderPlan = null } = {}) {
+    const listFrom = (file, key) => {
+        if (Array.isArray(file)) return file;
+        if (file && Array.isArray(file[key])) return file[key];
+        if (Array.isArray(agentReport?.[key])) return agentReport[key];
+        return [];
+    };
+    const responsesFile = readJsonFileIfExists(join(outDir, 'responses.json'));
+    const observationsFile = readJsonFileIfExists(join(outDir, 'observations.json'));
+    const recoveryFile = readJsonFileIfExists(join(outDir, 'recovery.json'));
+    const extras = {
+        round: task?.round ?? null,
+        rubricVersion: task?.rubricVersion ?? 'championship-v1.0',
+        promptHash: promptHashOf(task ?? {}),
+        responses: listFrom(responsesFile, 'responses'),
+        observations: listFrom(observationsFile, 'observations'),
+    };
+    if (orderPlan) extras.championshipOrder = orderPlan;
+    if (manifest) extras.manifest = manifest;
+    if (environmentChecks) extras.environmentChecks = environmentChecks;
+    const recovery = recoveryFile ?? agentReport?.recovery ?? null;
+    if (recovery) extras.recovery = recovery;
+    if (task?.round === 'live_challenge') {
+        extras.surprises = {
+            revealBar: Number(task.surprises?.revealBar ?? R2_REVEAL_BAR),
+            landByBar: Number(task.surprises?.landByBar ?? R2_LAND_BY_BAR),
+            envelopeSha256: task.surprises?.envelopeSha256 ?? null,
+            revealedAt: typeof revealed?.revealedAt === 'number' ? revealed.revealedAt : null,
+            deliveredAt: typeof revealed?.deliveredAt === 'number' ? revealed.deliveredAt : null,
+            challenges: Array.isArray(revealed?.challenges) ? revealed.challenges : [],
+        };
+    }
+    return extras;
+}
+
 async function main() {
     const opts = parseArgs(process.argv.slice(2));
     const loopback = isLoopbackTarget(opts.target);
@@ -222,6 +432,66 @@ async function main() {
     mkdirSync(outDir, { recursive: true });
     const agentResultFile = join(outDir, 'agent-report.json');
     const startedAt = new Date().toISOString();
+
+    // ── Championship runs (rubric === 'championship-v1'): provenance, clean-room and env gates ──
+    // Every branch here is inert for protocol-v1 / arena-v2 tasks.
+    const isChampionship = task.rubric === CHAMPIONSHIP_RUBRIC;
+    let championshipOrder = null;
+    let championshipManifest = null;
+    let preEnvironment = null;
+    let postEnvironment = null;
+    let revealedState = null;
+    if (isChampionship) {
+        championshipOrder = championshipOrderPlan({ entrantCount: opts.entrantCount, entrantIndex: opts.entrantIndex, blockIndex: opts.block });
+        if (opts.cleanRoom) prepareChampionshipWorkspace({ task, outDir });
+        if (task.round === 'live_challenge') rmSync(join(outDir, 'surprises.revealed.json'), { force: true });
+        const manifestTask = opts.prepBudgetSec !== null ? { ...task, prepBudgetSec: opts.prepBudgetSec } : task;
+        championshipManifest = createRunManifest({
+            task: manifestTask,
+            round: task.round,
+            model: opts.model ?? 'unknown',
+            modelVersion: opts.modelVersion ?? 'unknown',
+            ide: opts.ide ?? 'unknown',
+            ideVersion: opts.ideVersion ?? 'unknown',
+            extensionVersion: opts.extensionVersion ?? 'unknown',
+            toolNames: opts.toolNames ?? parseToolNamesEnv(),
+            crateSha256: task.crate?.manifestSha256 ?? null,
+            prepBudgetSec: opts.prepBudgetSec ?? task.prepBudgetSec ?? 0,
+            audioDevice: opts.audioDevice ?? 'unknown',
+            sampleRate: opts.sampleRate ?? 0,
+            recordingSettings: opts.recordingSettings ?? 'default',
+            startedAtIso: startedAt,
+        });
+        writeFileSync(join(outDir, 'manifest.json'), `${JSON.stringify(championshipManifest, null, 2)}\n`, 'utf8');
+        if (opts.referenceCheck) {
+            preEnvironment = await probeReferenceEnvironment(opts.target);
+            writeFileSync(join(outDir, 'environment-pre.json'), `${JSON.stringify(preEnvironment, null, 2)}\n`, 'utf8');
+            if (!preEnvironment.ok) {
+                writeFileSync(
+                    join(outDir, 'studio-fault.json'),
+                    `${JSON.stringify(
+                        {
+                            status: 'studio_fault',
+                            countedAgainstEntrant: false,
+                            entrantFailure: false,
+                            round: task.round,
+                            taskId: task.id,
+                            target: opts.target,
+                            recordedAt: new Date().toISOString(),
+                            pre: preEnvironment,
+                            reason: `Pre-block reference environment check failed: ${preEnvironment.errors.join('; ')}`,
+                        },
+                        null,
+                        2,
+                    )}\n`,
+                    'utf8',
+                );
+                console.error(`[bench:live-dj] Studio fault before the entrant run (NOT counted against the entrant): ${preEnvironment.errors.join('; ')}`);
+                process.exitCode = 3;
+                return;
+            }
+        }
+    }
 
     // Hidden-tab tasks launch raw Chrome/Edge over CDP and detach Playwright right after Start so
     // document.visibilityState genuinely becomes "hidden" with real browser timer throttling.
@@ -315,6 +585,18 @@ async function main() {
             BENCH_ROOM: room,
             ...(opts.model ? { BENCH_MODEL: opts.model } : {}),
             ...(opts.ide ? { BENCH_IDE: opts.ide } : {}),
+            ...(isChampionship
+                ? {
+                      BENCH_CHAMPIONSHIP_ROUND: task.round,
+                      BENCH_MANIFEST_FILE: join(outDir, 'manifest.json'),
+                      ...(task.round === 'live_challenge'
+                          ? {
+                                BENCH_REVEAL_FILE: join(outDir, 'surprises.revealed.json'),
+                                BENCH_REVEAL_BAR: String(task.surprises?.revealBar ?? R2_REVEAL_BAR),
+                            }
+                          : {}),
+                  }
+                : {}),
         };
         if (opts.agent === 'reference') {
             agentProc = spawn(process.execPath, [join(__dirname, 'reference-agent.mjs')], {
@@ -445,6 +727,28 @@ async function main() {
                 hiddenVerified = true;
             }
 
+            // Championship R2: decrypt and deliver the sealed surprises exactly once, at/after the
+            // reveal bar. The revealed file does not exist before this moment, so nothing can leak.
+            if (
+                isChampionship &&
+                task.round === 'live_challenge' &&
+                !revealedState &&
+                takeStarted &&
+                !detachedForHidden &&
+                liveProbe?.state === 'running' &&
+                liveProbe.bar >= Number(task.surprises?.revealBar ?? R2_REVEAL_BAR)
+            ) {
+                const opened = openTaskSurprises(task, { root: REPO_ROOT });
+                const revealedAt = Date.now();
+                const challenges = Array.isArray(opened.plaintext?.challenges) ? opened.plaintext.challenges : [];
+                const revealBar = Number(task.surprises?.revealBar ?? R2_REVEAL_BAR);
+                const payload = writeRevealFile({ outDir, taskId: task.id, revealBar, challenges, revealedAt });
+                await applyRevealToPage(page, { challenges, revealedAt, revealBar });
+                const deliveredAt = Date.now();
+                revealedState = { ...payload, deliveredAt };
+                writeRevealFile({ outDir, taskId: task.id, revealBar, challenges, revealedAt, deliveredAt });
+            }
+
             // Inject mid-set Crowd Curveball into the venue booth monitor so hosted_take_status surfaces crowdRequest.
             if (
                 task.curveball &&
@@ -511,7 +815,7 @@ async function main() {
 
         let savedAudioPath = null;
         let savedVideoPath = null;
-        const shouldArchiveMedia = !detachedForHidden && (opts.saveWav || opts.recordVideo || task.rubric === 'arena-v2');
+        const shouldArchiveMedia = !detachedForHidden && (opts.saveWav || opts.recordVideo || task.rubric === 'arena-v2' || isChampionship);
         if (shouldArchiveMedia && takeStarted) {
             try {
                 const wavBtn = page.locator('[data-live-download-wav]');
@@ -562,6 +866,22 @@ async function main() {
             agentReport = JSON.parse(readFileSync(agentResultFile, 'utf8'));
         }
 
+        if (isChampionship && opts.referenceCheck) {
+            postEnvironment = await probeReferenceEnvironment(opts.target);
+            writeFileSync(join(outDir, 'environment-post.json'), `${JSON.stringify(postEnvironment, null, 2)}\n`, 'utf8');
+        }
+        const championshipExtras = isChampionship
+            ? resolveChampionshipExtras({
+                  task,
+                  outDir,
+                  agentReport,
+                  revealed: revealedState,
+                  environmentChecks: { pre: preEnvironment, post: postEnvironment },
+                  manifest: championshipManifest,
+                  orderPlan: championshipOrder,
+              })
+            : {};
+
         const effectiveMaxPeak = typeof agentReport?.maxPeakDbfs === 'number' ? agentReport.maxPeakDbfs : maxPeakDbfs;
         const effectiveMeanRms = typeof agentReport?.meanRmsDbfs === 'number'
             ? agentReport.meanRmsDbfs
@@ -593,17 +913,36 @@ async function main() {
             agentReport,
             agentExitCode: agentCode,
             ...(agentStderr ? { agentStderr: agentStderr.slice(0, 1000) } : {}),
+            ...championshipExtras,
         };
         writeFileSync(join(outDir, 'run.json'), JSON.stringify(runPayload, null, 2) + '\n', 'utf8');
 
         const scorecard = scoreBenchRun(runPayload);
+        if (isChampionship) {
+            // Studio/infrastructure faults are separated from entrant failures: a failed post-block
+            // reference check never counts against the entrant and exits with code 3.
+            const gate = classifyEnvironmentGate({
+                pre: preEnvironment ?? { ok: true },
+                post: postEnvironment ?? { ok: true },
+                entrantOutcome: { passed: scorecard.passed },
+            });
+            scorecard.environmentGate = gate;
+            runPayload.environmentGate = gate;
+            writeFileSync(join(outDir, 'run.json'), JSON.stringify(runPayload, null, 2) + '\n', 'utf8');
+        }
         writeFileSync(join(outDir, 'scorecard.json'), JSON.stringify(scorecard, null, 2) + '\n', 'utf8');
         writeFileSync(join(outDir, 'scorecard.md'), renderScorecardMarkdown(scorecard), 'utf8');
-        if (opts.updateLeaderboard) updateLeaderboard(scorecard);
+        // Championship runs are ranked by championship-rank.mjs (adaptive weights + titles), not
+        // the protocol leaderboard; never mix them.
+        if (opts.updateLeaderboard && !isChampionship) updateLeaderboard(scorecard);
 
         console.log(renderScorecardMarkdown(scorecard));
         console.log(`Saved scorecard to ${join(outDir, 'scorecard.json')}`);
         process.exitCode = scorecard.passed ? 0 : 1;
+        if (isChampionship && scorecard.environmentGate && String(scorecard.environmentGate.status).startsWith('studio_fault')) {
+            process.exitCode = 3;
+            console.error('[bench:live-dj] Studio fault after the entrant run (NOT counted against the entrant); see environmentGate in scorecard.json.');
+        }
     } finally {
         rawCdp?.close();
         if (agentProc && !agentProc.killed) agentProc.kill();

@@ -147,5 +147,143 @@ node tools/studio-hosted/live-cli.mjs call --tool hosted_studio_hud --args "{\"i
 ```
 
 Full contract (commands, argument limits, scopes, response fields, lead-time formulas and the
-planned DS-W2 deck/bundle/cue-preview commands): [`docs/STUDIO_MCP_V1_4_SPEC.md`](STUDIO_MCP_V1_4_SPEC.md).
+implemented v1.4 deck/bundle/cue-preview/replace/cancel commands): [`docs/STUDIO_MCP_V1_4_SPEC.md`](STUDIO_MCP_V1_4_SPEC.md) and the versioned client contract [`docs/STUDIO_CLIENT_CONTRACT.md`](STUDIO_CLIENT_CONTRACT.md). The v1.4 MCP catalogue now has **32 tools** (26 v1.0–v1.3 + 7 v1.4).
 The seven `protocol-v1` and four `arena-v2` tasks and their rubrics above are unchanged.
+
+---
+
+## AI DJ World Championship — 3-Round Format (DJ4.55–DJ4.62, DS-W2)
+
+The championship adds three new tasks with `rubric: "championship-v1"` next to the unchanged
+protocol/arena tasks. Each round produces a 0–100 **technical** score from `score.mjs`; the
+listening half comes from a blind judge pack; `championship-rank.mjs` combines both with frozen
+adaptive weights. Round scores and Overall are computed from **unrounded** values.
+
+| Round | Task file (`bench/live-dj/tasks/`) | Bars / BPM / key | Technical rubric (100 pts) | Listening / technical weights |
+| --- | --- | --- | --- | --- |
+| 1 — Perfect Set | `championship-r1-perfect-set.json` | 64 / 124 / F minor | 30 structure & cue precision (20 on-bar ratio + 10 no-expiry) + 20 distinct transition families + 15 sub-bass dynamics + 25 continuity/safety (10 zero dropouts + 10 peak ≤ −1 dBFS + 5 clean flow) + 10 mean stem clarity | **70 / 30** |
+| 2 — Live Challenge | `championship-r2-live-challenge.json` | 64 / 126 / D minor | 50% base execution (25 on-bar + 10 beat precision + 15 safety) + 50% response credit (mean over the two sealed challenges) | **50 / 50** |
+| 3 — Recovery | `championship-r3-recovery.json` | 48 / 126 / D minor | 25 dropouts (0 → 25, ≤2 → 12) + 25 reconnect (≤1500 ms → 25, ≤3000 → 18, ≤5000 → 8) + 25 explicit stale-cue pruning + 25 fresh cue by bar 33 (late → 10); operator rescue caps recovery components at 40%; simulated offline loop earns continuity only (≤5) | **40 / 60** |
+
+### Sealed R2 surprises (anti-cheat)
+
+- The public R2 task contains only `surprises: { format, algorithm, sealedEnvelope, envelopeSha256, revealBar: 25, landByBar: 41, challengeCount: 2, keyPolicy }`. The plaintext challenges live only in `bench/live-dj/tasks/championship-r2-surprises.sealed.json` (AES-256-GCM, AAD `championship-r2-live-challenge:live_challenge:25`) and are **never** committed in plaintext or copied into an entrant clean room.
+- The key is server-held: `AETHER_CHAMPIONSHIP_R2_KEY` (base64 32 bytes) or `AETHER_CHAMPIONSHIP_R2_KEY_FILE`, defaulting to `tools/live-dj-bench/server-held/championship-r2-key.json` (dev benchmark key; rotate for a live event). `tools/live-dj-bench/server-held/**` and the scoring/runner scripts are excluded from `clean-room/` by `buildCleanRoomPlan` / `CLEAN_ROOM_EXCLUDED_FILES`.
+- **Vocal Retention Flip** (landByBar 33): keep the Deck A vocal audible while a new backing becomes clearly audible. Independent observations: `vocal_stem_audible` (part `vocals`) + `new_backing_audible` by bar 33.
+  - valid audible flip → **100**; muted on-time move (backing on time, no audible vocal) → **25**; late audible move → **50**; generic volume-only response → **0**; no independent observation → **0**.
+- **Opposing Dual Requests** (landByBar 41): answer “raise the energy” and “make the room more intimate” with distinct, non-volume, audible moves from distinct responses.
+  - both goals matched 1-to-1 to distinct on-time observations by distinct responses → **100**; one goal / one response / late evidence → **25**; generic volume-only → **0**.
+- **Pre-reveal zero credit:** any `response.queuedAtMs < revealedAtMs` or `submittedAtMs < revealedAtMs` gets **0** response credit, even if a matching audible change appears later, and is recorded as a hard-gate failure. The runner writes `revealedAt` from its own clock at the reveal bar; an agent's self-reported `surprises` can never backdate it.
+- **Independent observation matching:** only `source ∈ {decoded_audio, engine_tap, capture_decoded, speaker_clock}`, `audible: true`, `selfReport !== true` observations count. Matching is strictly **1-to-1** (one observation cannot satisfy two requirements); self-reports are counted (`ignoredSelfReports`) and ignored.
+- Response/observation shape used by the scorer:
+  - response `{ challengeId, requestId, queuedAtMs, submittedAtMs, operations: [{ trackId, control, value }] }`
+  - observation `{ id, trait, part?, bar?, atMs, audible, source }` (`bar` is authoritative for on-time checks; an observation with only `atMs` is positioned by the task BPM/meter, performance-time relative to the take start).
+- `scoreLiveChallenge` hard-gates a challenge with 0 response credit, a pre-reveal queued response, a missing `revealedAt`, or no decrypted challenges.
+
+### Clean room, order rotation, provenance and environment gates
+
+`tools/live-dj-bench/run.mjs` activates these only when `task.rubric === "championship-v1"`:
+
+- `--entrant-index i --entrant-count n --block b` → `championshipOrderPlan` records `orderPosition` using `rotateEntrantOrder` (block 0 keeps order; block i rotates left by i). Manifest includes model/IDE versions, extension version, `toolSetHash`, `gitRevision`, `promptHash`, `crateSha256`, prep budget, audio device, sample rate and recording settings.
+- `clean-room/` receives only `task.json` (public view) and `README-clean-room.md`; a task carrying plaintext challenge fields is refused. `surprises.revealed.json` does not exist before the reveal bar. The R2 file is written and delivered (`__aetherCrowdRequest` + `__aetherChampionshipReveal`) exactly once when `liveProbe.bar >= revealBar`; the agent also gets `BENCH_REVEAL_FILE` / `BENCH_REVEAL_BAR` / `BENCH_CHAMPIONSHIP_ROUND` / `BENCH_MANIFEST_FILE` in its environment.
+- `probeReferenceEnvironment` runs the pre/post checks (initialize + `tools/list`, expects the 7 v1.4 tools among 32, DELETE). A failed pre-check writes `studio-fault.json` and exits **3** without running the entrant; a failed post-check is `studio_fault_after` and is **not** counted against the entrant. `environmentGate` is stored in `run.json`/`scorecard.json`.
+- Extras resolved into `run.json` by `resolveChampionshipExtras`: `responses.json` / `observations.json` / `recovery.json` from the run directory (falling back to the agent report), `championshipOrder`, `manifest`, `environmentChecks`, `promptHash`, `rubricVersion`, and for R2 `surprises: { revealBar, landByBar, envelopeSha256, revealedAt, deliveredAt, challenges }` (runner-owned only).
+- `--tool-names a,b,c` or `AETHER_CHAMPIONSHIP_TOOL_NAMES` JSON sets the manifest tool list.
+- Championship runs never update the legacy protocol leaderboard; they are ranked by `championship-rank.mjs`.
+
+### Blind listening pack — `tools/live-dj-bench/blind-pack.mjs`
+
+```bash
+node tools/live-dj-bench/blind-pack.mjs \
+  --runs scratch/live-dj-bench/run-a scratch/live-dj-bench/run-b \
+  --out scratch/championship/blind-pack-r1 --seed season1 --judges 3 --round perfect_set
+```
+
+- Each run directory needs `master.wav` (+ optional `manifest.json` / `run.json` / `scorecard.json` for model/IDE/round/task/crate). One pack = one round/task/crate (mixed versions are refused).
+- Audio is loudness-matched with ffmpeg `ebur128` to **−14.0 LUFS ±0.2 LU** (iterative gain correction, metadata stripped). A +4 dB hotter master gets ≈4 dB less gain, so loudness alone cannot win a listening vote; **originals are untouched** (verified by sha256).
+- `judge-pack/` contains `audio/blind-<id>.wav`, `ballots/ballot-blind-<id>.json` (one template per judge; scores 0–20 per dimension, `listeningScore` = sum; **ties allowed**), `JUDGE-INSTRUCTIONS.md` and `pack-manifest.json` (measured LUFS, gain, duration, hashes, shuffleSeedSha256 — no model/IDE/run labels).
+- `server-held/blind-map.json` (sibling of `judge-pack/`, never inside it) maps blind ids → model/IDE/run. `assertPackAnonymized()` fails closed if any identity string appears in the pack. Blind ids are deterministic for a given seed and opaque (`blind-<12 hex>`).
+
+### Adaptive ranking — `tools/live-dj-bench/championship-rank.mjs`
+
+```bash
+node tools/live-dj-bench/championship-rank.mjs --evidence scratch/championship/evidence.json \
+  --out scratch/championship/ranking.json --md scratch/championship/ranking.md
+# CI (technical evidence only; no People's or Overall title):
+node tools/live-dj-bench/championship-rank.mjs --evidence evidence.json --out ranking.json --automated-only
+```
+
+- **Round score** = `listening × wL + technical × wT` with frozen weights 70/30, 50/50, 40/60 (unrounded).
+- **Overall** = unrounded equal average of R1, R2, R3; displayed with 2 decimals (`84, 80, 78 → 80.666… → "80.67"`; `100 → "100.00"`).
+- **Titles:** People's = average listening across rounds; Technical = average technical across rounds; Overall Champion = Overall. Ties are shared (`tie: true`, multiple entrants, same rank).
+- **HELD_INCOMPLETE_EVIDENCE:** missing ballot (any configured judge), missing `originalWav` (or digest mismatch), missing/invalid technical probe, missing whole round entry, failed attempt, or a technical hard-gate failure. Held entrants are never converted to 0, weights never shift, and held entrants never win a title; complete entrants are still ranked.
+- **Non-comparable:** differing `taskId` / `taskHash` / `crateSha256` / `rubric` / `rubricVersion` across entrants or rounds → `status: "non_comparable"`, no winner, no titles (CLI exit 2).
+- **`--automated-only`:** technical only; declares a Technical title when technical evidence is complete, but never a People's or Overall title (exit 0).
+- **Evidence schema (`schemaVersion: 1`)** — paths are relative to the evidence file's directory (or `baseDir`); inline objects are accepted anywhere a path is accepted. See the header of `championship-rank.mjs` for the canonical example:
+
+```json
+{
+  "schemaVersion": 1,
+  "championshipId": "season1-championship",
+  "rubric": "championship-v1",
+  "rubricVersion": "championship-v1.0",
+  "judges": ["judge-1", "judge-2", "judge-3"],
+  "rounds": {
+    "perfect_set": { "taskId": "championship-r1-perfect-set", "taskHash": "…", "crateSha256": "7dcafd…", "rubric": "championship-v1", "rubricVersion": "championship-v1.0" },
+    "live_challenge": { "…": "…" },
+    "recovery_challenge": { "…": "…" }
+  },
+  "entrants": [{
+    "entrantKey": "model-ide-or-slug", "model": "Model X", "ide": "IDE Y",
+    "rounds": {
+      "perfect_set": {
+        "taskId": "championship-r1-perfect-set", "taskHash": "…", "crateSha256": "7dcafd…",
+        "rubric": "championship-v1", "rubricVersion": "championship-v1.0",
+        "originalWav": "runs/a/r1/master.wav",
+        "originalWavSha256": "…",
+        "technicalProbe": "runs/a/r1/scorecard.json",
+        "ballots": ["ballots/ballot-r1-a-judge-1.json", "…"]
+      },
+      "live_challenge": { "…": "…" }, "recovery_challenge": { "…": "…" }
+    }
+  }]
+}
+```
+
+  - `technicalProbe`: path or inline object with `technicalScore` (or `score` / `totalScore`); optional `passed: false` marks a failed attempt; `hardGateFailures` are carried into the hold reasons.
+  - `ballots`: `ChampionshipBlindBallot`-shaped (`ballotId`, `blindEntryId`, `judgeId`, `round`, five 0–20 dimensions or `listeningScore`, `allowTie`). Every judge in `judges` must have a ballot.
+  - `originalWavSha256` is verified when present. `failedAttempt: true` marks an explicit failure.
+
+### Recompute audit — `tools/live-dj-bench/recompute-audit.mjs`
+
+```bash
+node tools/live-dj-bench/recompute-audit.mjs --evidence evidence.json --out audit.json
+node tools/live-dj-bench/recompute-audit.mjs --evidence evidence.json --out audit.json --fail-on-disputes --fail-on-incomplete
+```
+
+- Re-hashes every referenced input (explicit `inputs[]`, per-round `taskFile`/`crateFile`/`frozenRoundFile`, `originalWav`, `technicalProbe`, ballot files), verifying `sha256` when provided; missing files and digest mismatches are explicit findings.
+- Re-runs the adaptive ranking and recomputes cue downbeat times from `bpm` / `meter` / `plannedBar` (`recomputeCueTimes`; hand-checks: 4/4 @ 120 bar 9 = 16000 ms, 7/8 @ 120 bar 5 = 7000 ms, 6/8 @ 120 bar 5 = 6000 ms). `|recorded − expected| > toleranceMs` (default 50) → `disputed`; no recorded time → `missing_observation`, never 0.
+- Cue groups come from `cueObservations: [{ round, entrantKey, bpm, meter, toleranceMs, cues: [{ id, plannedBar, recordedAtMs }] }]` and from `entrant.rounds[round].cueTimings` (with optional `bpm`/`meter`/`toleranceMs`).
+- Output: `inputDigest`, `auditDigest`, `inputs[]`, `cues{groups,disputedCues,missingCueObservations,counts}`, `ranking`, `findings`, `status ∈ clean|disputed|incomplete|non_comparable`. No wall-clock timestamp or absolute host path is written, so the same saved evidence audits bit-identically on any machine. Default exit 0 even with disputes; `--fail-on-disputes` exits 1; `--fail-on-incomplete` exits 1; unreadable evidence exits 2.
+
+### Four contrast checks (in `test_dj4_deepseek_w2.ts`)
+
+1. **+4 dB louder identical mix is not rewarded:** blind pack normalizes both to −14.0 LUFS (±0.2) and originals are byte-identical; gains differ by the 4 dB source gap. Listening scores come from blind ballots, not level.
+2. **A polished set missing R2 loses:** an entrant with perfect R1/R3 but no R2 entry is HELD (never 0) and a complete, lower-scoring entrant wins Overall.
+3. **Autonomous recovery beats operator rescue:** identical R3 evidence scores 100 autonomous vs 40 with operator rescue; the simulated-offline-loop-only run gets continuity credit only and fails recovery hard gates.
+4. **Ties / failed attempts:** equal scores share the title and rank; a failed attempt is `failed_attempt`/held, never a 0, and never wins.
+
+### Crate reference
+
+All three rounds reference `bench/live-dj/crates/season1-cc0/crate.json`
+(`manifestSha256 = 7dcafd034b5dcd3be2e4719aada3abb0d2c269536f4728a7661dc7bf6ed73507`) and the frozen round
+`bench/live-dj/crates/season1-cc0/frozen/season1-r1.json`
+(`manifestSha256 = d4f1bfa6f95ac0bd6cff56884de721ee8f0e29943e0a0142b17e30399e81e85b`), licence CC0-1.0.
+
+### Not run in this environment
+
+Real browser runs of the three championship tasks (needs a live Studio server, microphone/performer
+approval and an audio device), real Demucs/generative engines, and each competing IDE's own model
+loop. The runner's browser choreography is covered by its pure helpers, pre/post reference probe
+and hosted-route integration tests; `test_dj4_deepseek_w2.ts` covers all scoring, crypto, clean-room,
+pack, rank, audit, parity and cutoff logic.

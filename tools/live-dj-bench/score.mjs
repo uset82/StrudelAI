@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzeMusicalityAndCraft } from './musicality.mjs';
+import { CHAMPIONSHIP_RUBRIC, scoreChampionshipRun } from './championship.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
@@ -147,6 +148,34 @@ function probeAudioWithPython(audioPath) {
 }
 
 export function scoreBenchRun(run) {
+    // DJ4.55+ — the 3-Round Championship has its own technical rubric (R1 perfect set, R2 live
+    // challenge with sealed surprises + 1-to-1 independent observation matching, R3 recovery).
+    // protocol-v1 and arena-v2 below are untouched.
+    if (run?.task?.rubric === CHAMPIONSHIP_RUBRIC) {
+        const championship = scoreChampionshipRun(run);
+        // Cast to `any` so the exported scoreBenchRun return type stays the legacy protocol/arena
+        // shape for existing TypeScript callers; championship cards are a separate shape.
+        /** @type {any} */
+        const championshipCard = {
+            ...championship,
+            taskId: run.task?.id ?? championship.taskId,
+            mode: run.task?.mode ?? 'performer',
+            agent: run.agentReport?.agent ?? run.agent ?? 'unknown',
+            model: run.agentReport?.model ?? run.model ?? 'unknown',
+            ide: run.agentReport?.ide ?? run.ide ?? 'unknown',
+            target: run.target ?? run.agentReport?.target ?? 'unknown',
+            plannedBpm: run.task?.bpm ?? null,
+            actualBpm: run.actualBpm ?? run.task?.bpm ?? null,
+            finishedAt: run.finishedAt ?? new Date().toISOString(),
+            round: championship.round,
+            roundIndex: run.task?.championship?.roundIndex ?? null,
+            rubricVersion: run.task?.rubricVersion ?? 'championship-v1.0',
+            crateSha256: run.task?.crate?.manifestSha256 ?? run.manifest?.crateSha256 ?? null,
+            manifest: run.manifest ?? null,
+            hardGateFailures: championship.hardGateFailures,
+        };
+        return championshipCard;
+    }
     const task = run.task;
     const acceptance = task.acceptance ?? {};
     const cues = Array.isArray(run.cues) ? run.cues : [];
@@ -431,6 +460,7 @@ export function scoreBenchRun(run) {
 }
 
 export function renderScorecardMarkdown(card) {
+    if (card.rubric === CHAMPIONSHIP_RUBRIC) return renderChampionshipScorecardMarkdown(card);
     const lines = [
         `# Live DJ Bench Scorecard — ${card.taskId}`,
         '',
@@ -500,6 +530,49 @@ export function renderScorecardMarkdown(card) {
         for (const fail of card.hardGateFailures) lines.push(`- ${fail}`);
         lines.push('');
     }
+    return lines.join('\n');
+}
+
+/** Human-readable scorecard for a championship-v1 round (technical half of the round score). */
+export function renderChampionshipScorecardMarkdown(card) {
+    const metrics = card.metrics ?? {};
+    const breakdown = card.breakdown ?? {};
+    const lines = [
+        `# AI DJ World Championship Scorecard — ${card.taskId}`,
+        '',
+        `- **Round:** \`${card.round ?? 'unknown'}\` · **Rubric:** \`${card.rubric}\` (${card.rubricVersion ?? 'championship-v1.0'})`,
+        `- **Technical status:** ${card.passed ? 'PASS' : 'FAIL'} (**${card.technicalScore ?? card.totalScore}/100** technical)`,
+        `- **Agent / Model / IDE:** ${card.agent} / ${card.model} / ${card.ide}`,
+        `- **Target:** \`${card.target}\``,
+        `- **Tempo:** ${card.actualBpm} BPM (spec ${card.plannedBpm} BPM)`,
+        `- **Completed:** ${card.finishedAt}`,
+        '',
+    ];
+    const numericEntries = Object.entries(breakdown).filter(([, value]) => typeof value === 'number');
+    if (numericEntries.length > 0) {
+        lines.push('## Technical Breakdown', '', '| Component | Points |', '|---|---:|');
+        for (const [key, value] of numericEntries) lines.push(`| ${key} | ${value} |`);
+        lines.push('');
+    }
+    if (card.round === 'live_challenge' && Array.isArray(breakdown.challengeGrades)) {
+        lines.push('## Live Challenge Response Grades', '', '| Challenge | Kind | Grade | Credit | Pre-reveal queued |', '|---|---|---|---:|---:|');
+        for (const grade of breakdown.challengeGrades) {
+            lines.push(`| \`${grade.challengeId}\` | ${grade.kind} | ${grade.grade} | ${grade.responseCredit} | ${grade.preRevealQueuedCount ?? 0} |`);
+        }
+        lines.push('');
+    }
+    lines.push('## Metrics', '', '```json', JSON.stringify(metrics, null, 2), '```', '');
+    if (Array.isArray(card.hardGateFailures) && card.hardGateFailures.length > 0) {
+        lines.push('## Hard Gate Failures', '');
+        for (const fail of card.hardGateFailures) lines.push(`- ${fail}`);
+        lines.push('');
+    }
+    lines.push(
+        `> Technical score is ${card.passed ? 'eligible' : 'not eligible'} for the round score. ` +
+            'Round score = listening × weight + technical × weight (R1 70/30, R2 50/50, R3 40/60); ' +
+            'missing listening evidence is HELD, never 0.',
+        '',
+    );
     return lines.join('\n');
 }
 

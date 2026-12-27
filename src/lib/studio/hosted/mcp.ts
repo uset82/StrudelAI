@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { STUDIO_TRACKS } from '../commands';
 import { DJ_MACRO_IDS } from '../djMacros';
 import {
+    computeCueSchedulingCutoff,
+    computeStudioHudLeadTime,
     composeHostedStudioHud,
     HOSTED_CUE_KINDS,
     HOSTED_LANES,
@@ -8,15 +11,25 @@ import {
     HOSTED_MULTI_TRACK_MIN,
     HOSTED_RANGE_OFFSET_MAX,
     HOSTED_RANGE_TEXT_MAX,
-    HOSTED_STUDIO_HUD_VERSION,
+    hostedBundleScheduleArgsSchema,
+    hostedCommandRequestSchemaV12,
+    hostedCrateBrowseArgsSchema,
+    hostedCueCancelArgsSchema,
+    hostedCuePreviewArgsSchema,
+    hostedCueReplaceArgsSchema,
+    hostedDeckPerformArgsSchema,
     hostedStudioHudArgsSchema,
+    type HostedCommandV12,
+    type HostedDeckPerformArgs,
     type HostedDiagnostic,
 } from '../hostedLanes';
 import { SOUND_TYPES } from '../soundFinder';
 import { CODE_CHANNELS, MIX_CONTROLS } from '../stripControls';
 import { STRUDEL_GUIDE } from '../strudelVocabulary';
 import { defaultHintForHostedError, type HostedCallContext, type HostedPairingService } from './service';
-import { HostedPairingError } from './types';
+import { isHostedSessionExpired, type HostedPairingStore, type StoredHostedPerformCommand } from './store';
+import { HostedPairingError, type HostedCommandReceipt } from './types';
+import { browseCrate, canonicalJson, sha256Hex, validateCrateManifest, type CrateShareGrant } from '../../dj/crateManifest';
 
 export const MCP_SESSION_ID_HEADER = 'mcp-session-id' as const;
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
@@ -522,6 +535,97 @@ const MCP_SETLIST_PLAN_SCHEMA = {
     },
     required: ['version', 'name', 'cues'],
     additionalProperties: false,
+};
+
+// MCP v1.4 shared JSON-schema fragments (kept in step with the zod schemas in hostedLanes.ts).
+const MCP_V14_STEM_IDS = ['drums', 'bass', 'vocals', 'other'];
+const MCP_V14_TRANSITION_BARS = [4, 8, 16, 32];
+const MCP_V14_TRANSITION_STYLES = ['eq_bass_swap', 'filter_blend', 'dub_echo_out', 'hard_cut', 'loop_roll_build', 'spinback'];
+const MCP_V14_EDITS_SCHEMA = {
+    type: 'array',
+    minItems: 1,
+    maxItems: 5,
+    items: {
+        type: 'object',
+        properties: {
+            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+            source: { type: 'string', minLength: 1, maxLength: 4096 },
+        },
+        required: ['trackId', 'source'],
+        additionalProperties: false,
+    },
+};
+const MCP_V14_DECK_OPS_SCHEMA = {
+    type: 'array',
+    minItems: 1,
+    maxItems: 16,
+    items: {
+        type: 'object',
+        properties: {
+            deck: { type: 'string', enum: ['A', 'B'] },
+            action: { type: 'string', enum: ['load', 'play', 'pause', 'cue', 'loop', 'eq', 'filter', 'fader', 'key_lock', 'mode', 'beatmatch', 'stop'] },
+            value: { type: ['string', 'number', 'boolean'] },
+            band: { type: 'string', enum: ['low', 'mid', 'high'] },
+        },
+        required: ['deck', 'action'],
+        additionalProperties: false,
+    },
+};
+const MCP_V14_STEM_OPS_SCHEMA = {
+    type: 'array',
+    minItems: 1,
+    maxItems: 16,
+    items: {
+        type: 'object',
+        properties: {
+            deck: { type: 'string', enum: ['A', 'B'] },
+            stem: { type: 'string', enum: [...MCP_V14_STEM_IDS, 'all'] },
+            action: { type: 'string', enum: ['mute', 'solo', 'gain', 'restore'] },
+            value: { type: ['number', 'boolean'] },
+        },
+        required: ['deck', 'stem', 'action'],
+        additionalProperties: false,
+    },
+};
+const MCP_V14_TRANSITION_SCHEMA = {
+    type: 'object',
+    properties: {
+        from: { type: 'string', enum: ['A', 'B'] },
+        bars: { type: 'integer', enum: MCP_V14_TRANSITION_BARS },
+        style: { type: 'string', enum: MCP_V14_TRANSITION_STYLES },
+    },
+    required: ['from', 'bars', 'style'],
+    additionalProperties: false,
+};
+const MCP_V14_CODE_EDITS_SCHEMA = {
+    type: 'array',
+    minItems: 1,
+    maxItems: 5,
+    items: {
+        type: 'object',
+        properties: {
+            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+            source: { type: 'string', minLength: 1, maxLength: 4096 },
+        },
+        required: ['trackId', 'source'],
+        additionalProperties: false,
+    },
+};
+const MCP_V14_MIXER_OPS_SCHEMA = {
+    type: 'array',
+    minItems: 1,
+    maxItems: 8,
+    items: {
+        type: 'object',
+        properties: {
+            trackId: { type: 'string', enum: [...CODE_CHANNELS] },
+            control: { type: 'string', enum: [...MIX_CONTROLS] },
+            value: { type: 'number' },
+            durationBars: { type: 'number', minimum: 0.0625, maximum: 256 },
+        },
+        required: ['trackId', 'control', 'value'],
+        additionalProperties: false,
+    },
 };
 
 export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freeze([
@@ -1152,6 +1256,155 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         },
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
+    {
+        name: 'hosted_crate_browse',
+        title: 'Browse the musician-shared crate (opaque IDs, sanitized display only)',
+        description:
+            'Read the crate the musician explicitly shared in this session. Returns opaque trk_… track ids, sanitized title/artist, ' +
+            'BPM, downbeat, duration, musical/Camelot key, EBU R128 loudness, cue points, available stems and licence id. Never returns a ' +
+            'local path or filename; an unshared/revoked/expired grant returns crate_not_shared / grant_revoked / grant_expired with no ' +
+            'crate data. Optional limit 1..32. Read-only.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                grantId: { type: 'string', minLength: 1, maxLength: 80, description: 'Optional explicit grant id; omit to use the single shared grant.' },
+                limit: { type: 'integer', minimum: 1, maximum: 32 },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_cue_preview',
+        title: 'Preview a deck move privately (never touches the audience mix)',
+        description:
+            'Request an isolated pre-listen preview of a deck action (load/play/cue/stop), optionally from a shared-crate trackId, at a ' +
+            'position and duration up to 8000 ms, optionally one stem and a gain 0..1.5. Returns an accepted preview descriptor on the ' +
+            'prelisten bus with masterBleed:false, audibleInMaster:false and an isolated:true guarantee; nothing is scheduled or sent ' +
+            'to the live mix. Read-only for the audience mix.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                deck: { type: 'string', enum: ['A', 'B'] },
+                trackId: { type: 'string', minLength: 1, maxLength: 120, description: 'Opaque trk_… id from hosted_crate_browse.' },
+                action: { type: 'string', enum: ['load', 'play', 'cue', 'stop'] },
+                positionSec: { type: 'number', minimum: 0, maximum: 7200 },
+                durationMs: { type: 'integer', minimum: 50, maximum: 8000 },
+                stem: { type: 'string', enum: [...MCP_V14_STEM_IDS, 'all'] },
+                gain: { type: 'number', minimum: 0, maximum: 1.5 },
+            },
+            required: ['deck', 'action'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_deck_perform',
+        title: 'Perform a deck move (load, cue, beatmatch, EQ, filter, loop, 4-stem, transition, stop)',
+        description:
+            'Queue one deck or 4-stem move for the paired browser under opt-in control scope: load an idle deck, private cue, beatmatch, ' +
+            '3-band EQ, filter, loop, stem mute/solo/gain/restore, a 6-style timed transition (4/8/16/32 bars) or stop. The move is ' +
+            'validated and stored as one v1.4 bundle command for targetBar (explicit, or the next safe bar computed from the live take ' +
+            'clock). idempotencyKey (or requestId) is the command requestId: identical retries replay the receipt, different content ' +
+            'returns request_conflict.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                idempotencyKey: MCP_REQUEST_ID_SCHEMA,
+                requestId: MCP_REQUEST_ID_SCHEMA,
+                action: { type: 'string', enum: ['load', 'play', 'pause', 'cue', 'beatmatch', 'eq', 'filter', 'loop', 'stem', 'transition', 'stop', 'key_lock', 'mode', 'fader'] },
+                deck: { type: 'string', enum: ['A', 'B'] },
+                trackId: { type: 'string', minLength: 1, maxLength: 120 },
+                positionSec: { type: 'number', minimum: 0, maximum: 7200 },
+                band: { type: 'string', enum: ['low', 'mid', 'high'] },
+                value: { type: ['string', 'number', 'boolean'] },
+                stem: { type: 'string', enum: [...MCP_V14_STEM_IDS, 'all'] },
+                stemAction: { type: 'string', enum: ['mute', 'solo', 'gain', 'restore'] },
+                bars: { type: 'integer', enum: MCP_V14_TRANSITION_BARS },
+                style: { type: 'string', enum: MCP_V14_TRANSITION_STYLES },
+                targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
+                beat: MCP_BEAT_SCHEMA,
+                label: { type: 'string', minLength: 1, maxLength: 160 },
+                beatPhase: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            required: ['action'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_bundle_schedule',
+        title: 'Atomically validate and schedule one Deck + Stem + Strudel bundle',
+        description:
+            'Schedule a combined Deck + Stem + Strudel group at one targetBar as a single atomic v1.4 command. Every item is validated ' +
+            'first; any invalid item rejects the whole call (invalid_input) BEFORE anything reaches the live mix. idempotencyKey is the ' +
+            'command requestId: a retry returns the same receipt, the same key with different content returns request_conflict. ' +
+            'Mirrors dj4Contracts.AtomicBundleScheduleInput (deckOps, stemOps, transition, codeEdits, mixerOps).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                idempotencyKey: { ...MCP_REQUEST_ID_SCHEMA, description: 'Required idempotency key; also the command requestId.' },
+                targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
+                beat: MCP_BEAT_SCHEMA,
+                label: { type: 'string', minLength: 1, maxLength: 160 },
+                deckOps: MCP_V14_DECK_OPS_SCHEMA,
+                stemOps: MCP_V14_STEM_OPS_SCHEMA,
+                transition: MCP_V14_TRANSITION_SCHEMA,
+                codeEdits: MCP_V14_CODE_EDITS_SCHEMA,
+                mixerOps: MCP_V14_MIXER_OPS_SCHEMA,
+            },
+            required: ['idempotencyKey', 'targetBar'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_cue_replace',
+        title: 'Replace a queued future cue before the 50 ms scheduling cutoff',
+        description:
+            'Replace one queued future cue (requestId) with a new timed move at the same or a new targetBar. The 50 ms cutoff before ' +
+            'the target bar boundary is checked first: before the cutoff the replacement is scheduled; at/after it the call is ' +
+            'refused with cue_locked and the original cue is left untouched. Uses perform scope. Optional idempotencyKey (or a ' +
+            'generated requestId) replays the same receipt.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                requestId: { ...MCP_REQUEST_ID_SCHEMA, description: 'The queued cue to replace.' },
+                idempotencyKey: MCP_REQUEST_ID_SCHEMA,
+                targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
+                beat: MCP_BEAT_SCHEMA,
+                label: { type: 'string', minLength: 1, maxLength: 160 },
+                source: { type: 'string', minLength: 1, maxLength: 32768 },
+                edits: MCP_V14_EDITS_SCHEMA,
+                operations: { type: 'array', minItems: 1, maxItems: 8, items: MCP_MIXER_OP_SCHEMA },
+                ramps: { type: 'array', minItems: 1, maxItems: 5, items: MCP_LIVE_RAMP_SCHEMA },
+                macro: { type: 'string', enum: [...DJ_MACRO_IDS] },
+                beatPhase: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            required: ['requestId'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_cue_cancel',
+        title: 'Cancel a queued future cue before the 50 ms scheduling cutoff',
+        description:
+            'Cancel one queued future cue (requestId). Before the 50 ms cutoff the cancellation is queued (perform scope); at/after ' +
+            'it the call is refused with cue_locked and the original cue is left untouched. Optional beatPhase (0..1) refines the ' +
+            'cutoff within the reported beat; optional idempotencyKey replays the same receipt.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                requestId: { ...MCP_REQUEST_ID_SCHEMA, description: 'The queued cue to cancel.' },
+                idempotencyKey: MCP_REQUEST_ID_SCHEMA,
+                beatPhase: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            required: ['requestId'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
 ]);
 
 interface JsonRpcRequestObject {
@@ -1279,6 +1532,413 @@ async function buildHostedStudioHud(
     return composeHostedStudioHud(project, status, parsed.data, Date.now()) as unknown as Record<string, unknown>;
 }
 
+// ---------------------------------------------------------------------------------------------
+// MCP v1.4 (DS-W2) — crate browse, cue preview, deck perform, atomic bundle and cue replace/cancel.
+
+function invalidToolArgs(tool: string, error: { issues: ReadonlyArray<{ path: readonly PropertyKey[]; message: string }> }): HostedPairingError {
+    const first = error.issues[0];
+    const where = first ? `${first.path.map(String).join('.') || '(arguments)'}: ${first.message}` : '(arguments)';
+    return new HostedPairingError('invalid_input', `${tool} arguments are invalid; ${where}.`, 400);
+}
+
+interface V14RuntimeService {
+    store: HostedPairingStore;
+    enforceRateLimit?: (action: string, context: HostedCallContext | undefined, now: number) => Promise<void>;
+    maxCommandsPerSession?: number;
+    performCommandTtlMs?: number;
+    browserLeaseMs?: number;
+}
+
+type V14StoreOutcome = { ok: true } | { ok: false; error: HostedPairingError };
+
+/**
+ * Store one v1.4 command (`bundle` or `cue_control`) in the same per-session command queue the
+ * service uses, with the same dedup/conflict rules. We cannot call the service's private submit
+ * helpers for new command shapes, so this mirrors the session update atomically:
+ *  - identical requestId + identical command -> deduplicated (same receipt);
+ *  - identical requestId + different command -> 409 request_conflict;
+ *  - scope checked before anything is written; commands are delivered to the browser by sync.
+ * The receipt is then read back through `service.mcpGetCommandStatus`, so its shape is identical
+ * to every other command receipt.
+ */
+async function submitV14Command(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    requestId: string,
+    command: HostedCommandV12,
+    requiredScope: 'control' | 'perform',
+    context?: HostedCallContext,
+): Promise<HostedCommandReceipt> {
+    const resolved = await service.resolveMcpSession(mcpSessionId, context, 'tool');
+    if (!resolved.pairingSession) {
+        throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_request or hosted_pair_redeem.', 401);
+    }
+    if (!resolved.pairingSession.scopes.includes(requiredScope)) {
+        throw new HostedPairingError('insufficient_scope', `This tool needs the "${requiredScope}" scope granted by the musician.`, 403);
+    }
+    const runtime = service as unknown as V14RuntimeService;
+    if (typeof runtime.enforceRateLimit === 'function') {
+        await runtime.enforceRateLimit.call(service, 'agent_command', context, resolved.now);
+    }
+    const store = runtime.store;
+    const ttlMs = runtime.performCommandTtlMs ?? 10_000;
+    const maxCommands = runtime.maxCommandsPerSession ?? 160;
+    const browserLeaseMs = runtime.browserLeaseMs ?? 30_000;
+    // The receipt is built from the stored record directly. `mcpGetCommandStatus` requires the
+    // `perform` scope, but `hosted_deck_perform` / `hosted_bundle_schedule` legitimately run with
+    // `control` only; returning a control-scope command's own receipt must not require perform.
+    let storedRecord: StoredHostedPerformCommand | null = null;
+    const outcome = await store.updateSession<V14StoreOutcome>(resolved.pairingSession.sessionId, (session) => {
+        if (!session || isHostedSessionExpired(session, resolved.now, browserLeaseMs) || session.mcpSessionHash !== resolved.mcpSessionHash) {
+            return { kind: 'noop', result: { ok: false, error: new HostedPairingError('not_paired', 'The paired or MCP session is no longer valid. Pair again.', 401) } };
+        }
+        if (!session.scopes.includes(requiredScope)) {
+            return { kind: 'noop', result: { ok: false, error: new HostedPairingError('insufficient_scope', `This tool needs the "${requiredScope}" scope granted by the musician.`, 403) } };
+        }
+        const commands = session.commands ?? {};
+        const existing = commands[requestId];
+        if (existing) {
+            if (JSON.stringify(existing.command) !== JSON.stringify(command)) {
+                return { kind: 'noop', result: { ok: false, error: new HostedPairingError('request_conflict', 'The request ID was already used for a different command.', 409) } };
+            }
+            storedRecord = existing;
+            return { kind: 'noop', result: { ok: true } };
+        }
+        if (Object.keys(commands).length >= maxCommands) {
+            return { kind: 'noop', result: { ok: false, error: new HostedPairingError('session_limit', `This pairing reached its ${maxCommands}-command limit.`, 429) } };
+        }
+        const record: StoredHostedPerformCommand = {
+            requestId,
+            command: structuredClone(command),
+            delivered: false,
+            status: 'pending',
+            ...(typeof (command as { targetBar?: unknown }).targetBar === 'number' ? { targetBar: (command as { targetBar: number }).targetBar } : {}),
+            expiresAt: Math.min(resolved.now + ttlMs, session.expiresAt),
+            createdAt: resolved.now,
+            updatedAt: resolved.now,
+        };
+        session.commands = { ...commands, [requestId]: record };
+        storedRecord = record;
+        return { kind: 'commit', session, result: { ok: true } };
+    });
+    if (!outcome.ok) throw outcome.error;
+    if (!storedRecord) {
+        throw new HostedPairingError('internal_error', 'The command was not stored; retry with the same request ID.', 500);
+    }
+    const receipt: StoredHostedPerformCommand = storedRecord;
+    const status = receipt.status === 'pending' && receipt.expiresAt <= resolved.now ? 'expired' : receipt.status;
+    return {
+        requestId: receipt.requestId,
+        status,
+        ...(receipt.targetBar !== undefined ? { targetBar: receipt.targetBar } : {}),
+        ...(receipt.actualBar !== undefined ? { actualBar: receipt.actualBar } : {}),
+        ...(receipt.lateMs !== undefined ? { lateMs: receipt.lateMs } : {}),
+        expiresAt: receipt.expiresAt,
+        ...(receipt.reason ? { reason: receipt.reason } : {}),
+    } as HostedCommandReceipt;
+}
+
+async function handleHostedCrateBrowse(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    rawArgs: unknown,
+    context?: HostedCallContext,
+): Promise<Record<string, unknown>> {
+    const parsed = hostedCrateBrowseArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) throw invalidToolArgs('hosted_crate_browse', parsed.error);
+    const status = await service.mcpGetTakeStatus(mcpSessionId, context);
+    const share = status.crateShare as { crate?: unknown; grant?: unknown } | undefined;
+    if (!share || share.crate === undefined) {
+        throw new HostedPairingError('crate_not_shared', 'The musician has not explicitly shared a crate in this session.', 409);
+    }
+    const checked = validateCrateManifest(share.crate);
+    if (!checked.ok) throw new HostedPairingError('invalid_crate', `The shared crate manifest is invalid: ${checked.issues[0]}`, 409);
+    const grant = (share.grant ?? null) as CrateShareGrant | null;
+    if (parsed.data.grantId !== undefined && (!grant || grant.grantId !== parsed.data.grantId)) {
+        throw new HostedPairingError('grant_not_found', 'That crate grant is not available in this session.', 404);
+    }
+    const outcome = browseCrate(checked.value, grant, Date.now());
+    if (!outcome.ok) throw new HostedPairingError(outcome.code, outcome.message, outcome.code === 'grant_not_found' ? 404 : 409);
+    const totalTracks = outcome.tracks.length;
+    const tracks = parsed.data.limit !== undefined ? outcome.tracks.slice(0, parsed.data.limit) : outcome.tracks;
+    return { ...outcome, tracks, totalTracks } as unknown as Record<string, unknown>;
+}
+
+async function handleHostedCuePreview(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    rawArgs: unknown,
+    context?: HostedCallContext,
+): Promise<Record<string, unknown>> {
+    const parsed = hostedCuePreviewArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) throw invalidToolArgs('hosted_cue_preview', parsed.error);
+    const args = parsed.data;
+    const status = await service.mcpGetTakeStatus(mcpSessionId, context);
+    const trackId: string | null = args.trackId ?? null;
+    if (trackId !== null) {
+        const share = status.crateShare as { crate?: unknown; grant?: unknown } | undefined;
+        if (!share || share.crate === undefined) {
+            throw new HostedPairingError('crate_not_shared', 'Previewing a crate track needs a crate the musician explicitly shared.', 409);
+        }
+        const checked = validateCrateManifest(share.crate);
+        if (!checked.ok) throw new HostedPairingError('invalid_crate', `The shared crate manifest is invalid: ${checked.issues[0]}`, 409);
+        const allowed = browseCrate(checked.value, (share.grant ?? null) as CrateShareGrant | null, Date.now());
+        if (!allowed.ok) throw new HostedPairingError(allowed.code, allowed.message, 409);
+        if (!allowed.tracks.some((track) => track.trackId === trackId)) {
+            throw new HostedPairingError('track_not_shared', 'That track is not in the musician-shared crate.', 404);
+        }
+    }
+    const positionSec = args.positionSec ?? 0;
+    const durationMs = args.durationMs ?? (args.action === 'stop' ? 0 : 1000);
+    const stem = args.stem ?? 'all';
+    const gain = args.gain ?? 1;
+    const previewId = `prev_${sha256Hex(canonicalJson({ deck: args.deck, action: args.action, trackId, positionSec, durationMs, stem, gain })).slice(0, 16)}`;
+    return {
+        previewId,
+        deck: args.deck,
+        trackId,
+        action: args.action,
+        positionSec,
+        durationMs,
+        stem,
+        gain,
+        isolated: true,
+        bus: 'prelisten',
+        masterBleed: false,
+        audibleInMaster: false,
+        status: 'accepted',
+    };
+}
+
+function requireDeckArg(args: HostedDeckPerformArgs): 'A' | 'B' {
+    if (!args.deck) throw new HostedPairingError('invalid_input', `hosted_deck_perform action "${args.action}" needs deck "A" or "B".`, 400);
+    return args.deck;
+}
+
+async function handleHostedDeckPerform(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    rawArgs: unknown,
+    context?: HostedCallContext,
+): Promise<Record<string, unknown>> {
+    const parsed = hostedDeckPerformArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) throw invalidToolArgs('hosted_deck_perform', parsed.error);
+    const args = parsed.data;
+    const requestId = args.idempotencyKey ?? args.requestId ?? randomUUID();
+    const bundleFields: Record<string, unknown> = {};
+    switch (args.action) {
+        case 'load': {
+            const deck = requireDeckArg(args);
+            if (!args.trackId) throw new HostedPairingError('invalid_input', 'hosted_deck_perform load needs trackId.', 400);
+            bundleFields.deckOps = [{ deck, action: 'load', value: args.trackId }];
+            break;
+        }
+        case 'play':
+        case 'pause':
+        case 'beatmatch':
+            bundleFields.deckOps = [{ deck: requireDeckArg(args), action: args.action }];
+            break;
+        case 'stop':
+            bundleFields.deckOps = [{ deck: 'A', action: 'stop' }, { deck: 'B', action: 'stop' }];
+            break;
+        case 'cue':
+            bundleFields.deckOps = [{ deck: requireDeckArg(args), action: 'cue', value: args.positionSec ?? args.value ?? 0 }];
+            break;
+        case 'eq': {
+            const deck = requireDeckArg(args);
+            if (!args.band || typeof args.value !== 'number') throw new HostedPairingError('invalid_input', 'hosted_deck_perform eq needs band (low|mid|high) and a numeric value.', 400);
+            bundleFields.deckOps = [{ deck, action: 'eq', band: args.band, value: args.value }];
+            break;
+        }
+        case 'filter': {
+            const deck = requireDeckArg(args);
+            if (typeof args.value !== 'number') throw new HostedPairingError('invalid_input', 'hosted_deck_perform filter needs a numeric value between -1 and 1.', 400);
+            bundleFields.deckOps = [{ deck, action: 'filter', value: args.value }];
+            break;
+        }
+        case 'loop':
+            bundleFields.deckOps = [{ deck: requireDeckArg(args), action: 'loop', value: args.value ?? true }];
+            break;
+        case 'fader':
+        case 'key_lock':
+        case 'mode': {
+            const deck = requireDeckArg(args);
+            if (args.value === undefined) throw new HostedPairingError('invalid_input', `hosted_deck_perform ${args.action} needs a value.`, 400);
+            bundleFields.deckOps = [{ deck, action: args.action, value: args.value }];
+            break;
+        }
+        case 'stem': {
+            const deck = requireDeckArg(args);
+            if (!args.stem || !args.stemAction) throw new HostedPairingError('invalid_input', 'hosted_deck_perform stem needs stem (drums|bass|vocals|other|all) and stemAction (mute|solo|gain|restore).', 400);
+            bundleFields.stemOps = [{ deck, stem: args.stem, action: args.stemAction, ...(args.value !== undefined ? { value: args.value } : {}) }];
+            break;
+        }
+        case 'transition': {
+            const deck = requireDeckArg(args);
+            if (!args.bars || !args.style) throw new HostedPairingError('invalid_input', 'hosted_deck_perform transition needs bars (4|8|16|32) and style (6 styles).', 400);
+            bundleFields.transition = { from: deck, bars: args.bars, style: args.style };
+            break;
+        }
+    }
+    let targetBar = args.targetBar;
+    if (targetBar === undefined) {
+        const status = await service.mcpGetTakeStatus(mcpSessionId, context);
+        targetBar = computeStudioHudLeadTime({
+            bar: status.bar,
+            beatInBar: status.beatInBar,
+            ...(status.meter !== undefined ? { meter: status.meter } : {}),
+            bpm: status.bpm,
+            ...(args.beatPhase !== undefined ? { beatPhase: args.beatPhase } : {}),
+        }).nextSafeBar;
+    }
+    const command = {
+        type: 'perform',
+        targetBar,
+        ...(args.beat !== undefined ? { beat: args.beat } : {}),
+        ...(args.label !== undefined ? { label: args.label } : {}),
+        v14: { kind: 'bundle', ...bundleFields },
+    };
+    const checked = hostedCommandRequestSchemaV12.safeParse({ requestId, command });
+    if (!checked.success || checked.data.command.type !== 'perform' || checked.data.command.v14?.kind !== 'bundle') throw invalidToolArgs('hosted_deck_perform', checked.success ? { issues: [{ path: [], message: 'not a v14 bundle' }] } : checked.error);
+    const receipt = await submitV14Command(service, mcpSessionId, requestId, checked.data.command, 'control', context);
+    return { ...receipt, idempotencyKey: args.idempotencyKey, action: args.action, deck: args.deck ?? null, targetBar };
+}
+
+async function handleHostedBundleSchedule(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    rawArgs: unknown,
+    context?: HostedCallContext,
+): Promise<Record<string, unknown>> {
+    const parsed = hostedBundleScheduleArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) throw invalidToolArgs('hosted_bundle_schedule', parsed.error);
+    const args = parsed.data;
+    const command = {
+        type: 'perform',
+        targetBar: args.targetBar,
+        ...(args.beat !== undefined ? { beat: args.beat } : {}),
+        ...(args.label !== undefined ? { label: args.label } : {}),
+        v14: {
+            kind: 'bundle',
+            ...(args.deckOps ? { deckOps: args.deckOps } : {}),
+            ...(args.stemOps ? { stemOps: args.stemOps } : {}),
+            ...(args.transition ? { transition: args.transition } : {}),
+            ...(args.codeEdits ? { codeEdits: args.codeEdits } : {}),
+            ...(args.mixerOps ? { mixerOps: args.mixerOps } : {}),
+        },
+    };
+    const checked = hostedCommandRequestSchemaV12.safeParse({ requestId: args.idempotencyKey, command });
+    if (!checked.success || checked.data.command.type !== 'perform' || checked.data.command.v14?.kind !== 'bundle') throw invalidToolArgs('hosted_bundle_schedule', checked.success ? { issues: [{ path: [], message: 'not a v14 bundle' }] } : checked.error);
+    const receipt = await submitV14Command(service, mcpSessionId, args.idempotencyKey, checked.data.command, 'control', context);
+    return { ...receipt, idempotencyKey: args.idempotencyKey, targetBar: args.targetBar, bundle: args };
+}
+
+/**
+ * Idempotent replay for cue control: when the caller retries with the same idempotency key (or
+ * the deterministic cancel id), return the existing receipt even if the queued cue has already
+ * fired or been removed from `nextCues` after the first attempt succeeded.
+ */
+async function findExistingV14Receipt(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    requestId: string | undefined,
+    context?: HostedCallContext,
+): Promise<HostedCommandReceipt | null> {
+    if (!requestId) return null;
+    try {
+        return await service.mcpGetCommandStatus(mcpSessionId, requestId, context);
+    } catch {
+        return null;
+    }
+}
+
+async function handleHostedCueReplace(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    rawArgs: unknown,
+    context?: HostedCallContext,
+): Promise<Record<string, unknown>> {
+    const parsed = hostedCueReplaceArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) throw invalidToolArgs('hosted_cue_replace', parsed.error);
+    const args = parsed.data;
+    const replay = await findExistingV14Receipt(service, mcpSessionId, args.idempotencyKey, context);
+    if (replay) {
+        return { ...replay, idempotencyKey: args.idempotencyKey, replacedRequestId: args.requestId, targetBar: replay.targetBar ?? null, replay: true };
+    }
+    const status = await service.mcpGetTakeStatus(mcpSessionId, context);
+    const queued = status.nextCues.find((cue) => cue.requestId === args.requestId);
+    if (!queued) {
+        throw new HostedPairingError('cue_not_found', `Cue "${args.requestId}" is not queued in the current take; it may have fired, been cancelled, or never existed.`, 404);
+    }
+    const cutoff = computeCueSchedulingCutoff({
+        currentBar: status.bar,
+        beatInBar: status.beatInBar,
+        ...(status.meter !== undefined ? { meter: status.meter } : {}),
+        bpm: status.bpm,
+        targetBar: queued.targetBar,
+        ...(args.beatPhase !== undefined ? { beatPhase: args.beatPhase } : {}),
+    });
+    if (cutoff.withinCutoff) {
+        throw new HostedPairingError('cue_locked', `Cue "${args.requestId}" targets bar ${queued.targetBar}, ${cutoff.remainingMs} ms away (cutoff ${cutoff.cutoffMs} ms). The original cue is untouched.`, 409);
+    }
+    const requestId = args.idempotencyKey ?? randomUUID();
+    const targetBar = args.targetBar ?? queued.targetBar;
+    const replacement = {
+        type: 'perform',
+        targetBar,
+        ...(args.beat !== undefined ? { beat: args.beat } : queued.beat !== undefined ? { beat: queued.beat } : {}),
+        ...(args.label !== undefined ? { label: args.label } : {}),
+        v14: {
+            kind: 'cue_control',
+            action: 'replace',
+            targetRequestId: args.requestId,
+            ...(args.source !== undefined ? { source: args.source } : {}),
+            ...(args.edits ? { edits: args.edits } : {}),
+            ...(args.operations ? { operations: args.operations } : {}),
+            ...(args.ramps ? { ramps: args.ramps } : {}),
+            ...(args.macro ? { macro: args.macro } : {}),
+        },
+    };
+    const checked = hostedCommandRequestSchemaV12.safeParse({ requestId, command: replacement });
+    if (!checked.success || checked.data.command.type !== 'perform' || checked.data.command.v14?.kind !== 'cue_control') throw invalidToolArgs('hosted_cue_replace', checked.success ? { issues: [{ path: [], message: 'not a v14 cue control' }] } : checked.error);
+    const receipt = await submitV14Command(service, mcpSessionId, requestId, checked.data.command, 'perform', context);
+    return { ...receipt, idempotencyKey: args.idempotencyKey, replacedRequestId: args.requestId, targetBar, leadTimeMs: cutoff.remainingMs };
+}
+
+async function handleHostedCueCancel(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    rawArgs: unknown,
+    context?: HostedCallContext,
+): Promise<Record<string, unknown>> {
+    const parsed = hostedCueCancelArgsSchema.safeParse(rawArgs ?? {});
+    if (!parsed.success) throw invalidToolArgs('hosted_cue_cancel', parsed.error);
+    const args = parsed.data;
+    const cancelRequestId = (args.idempotencyKey ?? `cancel-${args.requestId}`).slice(0, 80);
+    const replay = await findExistingV14Receipt(service, mcpSessionId, cancelRequestId, context);
+    if (replay) {
+        return { ...replay, idempotencyKey: args.idempotencyKey, cancelledRequestId: args.requestId, targetBar: replay.targetBar ?? null, replay: true };
+    }
+    const status = await service.mcpGetTakeStatus(mcpSessionId, context);
+    const queued = status.nextCues.find((cue) => cue.requestId === args.requestId);
+    if (!queued) {
+        throw new HostedPairingError('cue_not_found', `Cue "${args.requestId}" is not queued in the current take; it may have fired, been cancelled, or never existed.`, 404);
+    }
+    const cutoff = computeCueSchedulingCutoff({
+        currentBar: status.bar,
+        beatInBar: status.beatInBar,
+        ...(status.meter !== undefined ? { meter: status.meter } : {}),
+        bpm: status.bpm,
+        targetBar: queued.targetBar,
+        ...(args.beatPhase !== undefined ? { beatPhase: args.beatPhase } : {}),
+    });
+    if (cutoff.withinCutoff) {
+        throw new HostedPairingError('cue_locked', `Cue "${args.requestId}" targets bar ${queued.targetBar}, ${cutoff.remainingMs} ms away (cutoff ${cutoff.cutoffMs} ms). The original cue is untouched.`, 409);
+    }
+    const receipt = await service.mcpSubmitCueCommand(mcpSessionId, { action: 'cancel', cueId: args.requestId, requestId: cancelRequestId }, context);
+    return { ...receipt, idempotencyKey: args.idempotencyKey, cancelledRequestId: args.requestId, targetBar: queued.targetBar, leadTimeMs: cutoff.remainingMs };
+}
+
 async function dispatchHostedMcpTool(
     service: HostedPairingService,
     mcpSessionId: string,
@@ -1384,15 +2044,34 @@ async function dispatchHostedMcpTool(
         case 'hosted_help': {
             const help = (await service.mcpHelp(mcpSessionId, context)) as unknown as Record<string, unknown>;
             const tools = Array.isArray(help.tools) ? help.tools : [];
-            const hasHud = tools.some(
-                (entry) => typeof entry === 'object' && entry !== null && (entry as { name?: unknown }).name === 'hosted_studio_hud',
-            );
-            return hasHud
-                ? help
-                : { ...help, tools: [...tools, { name: 'hosted_studio_hud', scopes: ['read'], since: HOSTED_MCP_CONTRACT_VERSION }] };
+            const present = new Set(tools.map((entry) => (typeof entry === 'object' && entry !== null ? (entry as { name?: unknown }).name : undefined)));
+            const additions = [
+                { name: 'hosted_studio_hud', scopes: ['read'] },
+                { name: 'hosted_crate_browse', scopes: ['read'] },
+                { name: 'hosted_cue_preview', scopes: ['read'] },
+                { name: 'hosted_deck_perform', scopes: ['control'] },
+                { name: 'hosted_bundle_schedule', scopes: ['control'] },
+                { name: 'hosted_cue_replace', scopes: ['perform'] },
+                { name: 'hosted_cue_cancel', scopes: ['perform'] },
+            ]
+                .filter((entry) => !present.has(entry.name))
+                .map((entry) => ({ ...entry, since: HOSTED_MCP_CONTRACT_VERSION }));
+            return additions.length > 0 ? { ...help, tools: [...tools, ...additions] } : help;
         }
         case 'hosted_studio_hud':
             return await buildHostedStudioHud(service, mcpSessionId, args, context);
+        case 'hosted_crate_browse':
+            return await handleHostedCrateBrowse(service, mcpSessionId, args, context);
+        case 'hosted_cue_preview':
+            return await handleHostedCuePreview(service, mcpSessionId, args, context);
+        case 'hosted_deck_perform':
+            return await handleHostedDeckPerform(service, mcpSessionId, args, context);
+        case 'hosted_bundle_schedule':
+            return await handleHostedBundleSchedule(service, mcpSessionId, args, context);
+        case 'hosted_cue_replace':
+            return await handleHostedCueReplace(service, mcpSessionId, args, context);
+        case 'hosted_cue_cancel':
+            return await handleHostedCueCancel(service, mcpSessionId, args, context);
         default:
             throw new HostedPairingError('unknown_tool', `Unknown tool: ${toolName}`, 400);
     }

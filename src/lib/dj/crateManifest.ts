@@ -155,12 +155,14 @@ export function sha256Of(value: unknown): string {
 /** SHA-256 of a crate's canonical content (every field except the stored `manifestSha256`). */
 export function crateContentSha256(crate: CrateManifest | Omit<CrateManifest, 'manifestSha256'>): string {
     const { manifestSha256: _ignored, ...content } = crate as CrateManifest;
+    void _ignored;
     return sha256Of(content);
 }
 
 /** Return a copy of the crate with `manifestSha256` recomputed over its canonical content. */
 export function sealCrateManifest(crate: CrateManifest): CrateManifest {
     const { manifestSha256: _ignored, ...content } = crate;
+    void _ignored;
     return { ...content, manifestSha256: sha256Of(content) };
 }
 

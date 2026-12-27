@@ -392,3 +392,88 @@ export function analyzeMusicalityAndCraft(run, options = {}) {
         },
     };
 }
+
+// ── DJ4.55+ — Championship musicality & continuity analysis ──────────────────────────────────
+// Shared, read-only analysis used by the championship-v1 round scorers. It reads only what the
+// runner recorded (Ears v3 snapshots, ledger labels/changes, applied cues, safety counters);
+// it never grades challenge responses and never trusts an agent self-report.
+//
+// Returns points for:
+//  - transition families (distinct filter/echo/cut/ramp/mute/mixer/stutter moves in the ledger
+//    plus beat-turnaround cuts) -> up to 20 pts
+//  - sub-bass dynamics (range of the Ears v3 sub band, falling back to the legacy low band)
+//    -> up to 15 pts
+//  - mean stem clarity -> up to 10 pts
+export function analyzeChampionshipMusicality(run) {
+    const hearing = (Array.isArray(run?.hearingSnapshots) ? run.hearingSnapshots : run?.agentReport?.hearingSnapshots ?? []).filter(Boolean);
+    const ledger = Array.isArray(run?.ledger) ? run.ledger : [];
+    const cues = Array.isArray(run?.cues) ? run.cues : [];
+
+    const families = new Set();
+    for (const entry of ledger) {
+        const label = String(entry.label ?? '').toLowerCase();
+        if (/macro|cut|drop|drop cut/.test(label)) families.add('cut');
+        if (/filter|riser|lpf|hpf/.test(label)) families.add('filter');
+        if (/echo|dub|delay/.test(label)) families.add('echo');
+        if (/ramp|fade|swell/.test(label)) families.add('ramp');
+        if (/stutter|roll|fill/.test(label)) families.add('stutter');
+        for (const change of entry.changes ?? []) {
+            const kind = String(change.kind ?? '');
+            if (kind === 'filter') families.add('filter');
+            if (kind === 'echo') families.add('echo');
+            if (kind === 'muted') families.add('mute');
+            if (kind === 'volume' || kind === 'low' || kind === 'high' || kind === 'mid' || kind === 'reverb') families.add('mixer');
+        }
+    }
+    for (const cue of cues) {
+        if (cue.status === 'applied' && cue.beat && cue.beat > 1) families.add('beat_turnaround_cut');
+    }
+    const transitionFamilyCount = families.size;
+    const transitionPoints = transitionFamilyCount >= 4 ? 20 : transitionFamilyCount === 3 ? 16 : transitionFamilyCount === 2 ? 11 : transitionFamilyCount === 1 ? 6 : 0;
+
+    const subLevels = hearing
+        .map((snapshot) => snapshot?.earsV3?.mix?.bands?.sub ?? snapshot?.mix?.bands?.sub ?? snapshot?.mix?.low ?? null)
+        .filter((value) => typeof value === 'number' && Number.isFinite(value));
+    let subBassRangeDb = 0;
+    let subBassDynamicsPoints = 4;
+    if (subLevels.length >= 2) {
+        subBassRangeDb = Math.round((Math.max(...subLevels) - Math.min(...subLevels)) * 100) / 100;
+        subBassDynamicsPoints = subBassRangeDb >= 8 ? 15 : subBassRangeDb >= 5 ? 12 : subBassRangeDb >= 3 ? 9 : subBassRangeDb >= 1.5 ? 6 : 3;
+    } else if (subLevels.length === 1) {
+        subBassDynamicsPoints = 5;
+    }
+
+    const clearValues = [];
+    for (const snapshot of hearing) {
+        for (const reading of Object.values(snapshot?.stems ?? {})) {
+            if (reading && typeof reading.clear === 'number') clearValues.push(reading.clear);
+        }
+    }
+    const meanStemClearPct = clearValues.length ? clearValues.reduce((a, b) => a + b, 0) / clearValues.length : null;
+    const musicalityPoints = meanStemClearPct === null ? 5 : Math.round(10 * Math.max(0, Math.min(1, (meanStemClearPct - 20) / 70)) * 100) / 100;
+
+    const dropouts = run?.dropouts === null || run?.dropouts === undefined ? null : Number(run.dropouts);
+    const peakDbfs = typeof run?.maxPeakDbfs === 'number' ? run.maxPeakDbfs : null;
+    const interventions = Number(run?.interventions ?? 1);
+
+    return {
+        hearingSnapshots: hearing.length,
+        transitionFamilies: [...families].sort(),
+        transitionFamilyCount,
+        transitionPoints,
+        subBass: {
+            levels: subLevels,
+            rangeDb: subBassRangeDb,
+            dynamicsPoints: subBassDynamicsPoints,
+        },
+        meanStemClearPct: meanStemClearPct === null ? null : Math.round(meanStemClearPct * 10) / 10,
+        musicalityPoints,
+        continuity: {
+            dropouts,
+            peakDbfs,
+            interventions,
+            safePeak: peakDbfs === null ? null : peakDbfs <= -1.0 + 0.05,
+            zeroDropouts: dropouts === null ? null : dropouts === 0,
+        },
+    };
+}

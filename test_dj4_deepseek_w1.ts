@@ -514,6 +514,7 @@ test('DJ4.22 freeze/verify: order, repeats, tamper, cutoff, duplicate titles and
 
   // Analysis version drift (honest re-hash of a forged manifest -> analysis_version_changed).
   const { manifestSha256: _m, ...versionBase } = frozen;
+  void _m;
   const versionTampered = { ...versionBase, analysisVersion: 'dj4-2099-v1' } as Omit<FrozenRoundManifest, 'manifestSha256'>;
   const versionForged = { ...versionTampered, manifestSha256: sha256OfLocal(versionTampered) } as FrozenRoundManifest;
   const versionStart = verifyRankedSessionStart({ frozen: versionForged, crate, observed });
@@ -1064,6 +1065,11 @@ test('DJ4.29 composeHostedStudioHud: StudioHudV14 contract, telemetry, health co
 
   // A pure StudioHudV14 contract object validates against the contract schema too.
   const { version: _version, measuredAt: _measuredAt, leadTimeCutoffMs: _cutoff, stems: _stems, controllerHealth: _controllerHealth, ...contractOnly } = hud;
+  void _version;
+  void _measuredAt;
+  void _cutoff;
+  void _stems;
+  void _controllerHealth;
   const pureContract = studioHudV14Schema.parse(contractOnly) as unknown as StudioHudV14Contract;
   assert.equal(pureContract.protocolVersion, '1.4');
   assert.equal(pureContract.decks.A.trackId, 'dj-demo-extended');
