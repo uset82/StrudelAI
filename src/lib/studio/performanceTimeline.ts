@@ -142,7 +142,7 @@ export class PerformanceTimeline {
             const position = this.positionAt(atMs);
             this.anchor = {
                 atMs,
-                barPosition: (position.bar ?? 0) + this.fractionInBar(atMs, current.meter),
+                barPosition: (position.bar ?? 0) + this.fractionInBar(atMs),
                 meter,
             };
         }
@@ -374,7 +374,7 @@ export class PerformanceTimeline {
         }
     }
 
-    private fractionInBar(atMs: number, meter: string): number {
+    private fractionInBar(atMs: number): number {
         if (!this.anchor) return 0;
         const barPosition = this.anchor.barPosition + this.barsBetween(this.anchor.atMs, atMs);
         return barPosition - Math.floor(barPosition + 1e-9);

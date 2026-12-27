@@ -5,6 +5,9 @@ import { TRACK_LIBRARY } from './patternLibrary';
 
 export const DJ_MIX_MAX_SECONDS = 120;
 export const DJ_MIX_MAX_PCM_BYTES = 24 * 1024 * 1024;
+/** DJ4.49: streaming chunked capture supports 20-minute sets without holding the WAV in memory. */
+export const DJ_CHUNKED_MAX_SECONDS = 1200;
+export const DJ_CHUNK_MIN_STREAM_SECONDS = 901;
 const FRAME_BYTES = 4; // interleaved stereo 16-bit little-endian PCM
 const MAX_MARKS = 2048;
 export const DJ_MIX_CUE_TYPES = [
@@ -28,6 +31,7 @@ export const DJ_MIX_CUE_TYPES = [
     'pad',
     'eq',
     'fx',
+    'deck_hot_swap',
 ] as const;
 const cueTypes = DJ_MIX_CUE_TYPES;
 const cc0Url = 'https://creativecommons.org/publicdomain/zero/1.0/';
@@ -80,8 +84,16 @@ export type DjMixCueSheet = {
     stopReason: 'user' | 'limit';
     assets: RecordingAssetCredit[];
     marks: DjMixCueMark[];
+    /** DJ4.49: present on streamed >15 min captures. */
+    chunkCount?: number;
+    streamed?: boolean;
 };
 export type DjMixExport = { wav: ArrayBuffer; cueSheet: DjMixCueSheet };
+/** DJ4.49: linear PCM byte sink; each chunk is 8192 stereo 16-bit frames (64 KiB). */
+export type DjChunkSink = {
+    write(chunk: ArrayBuffer, index: number, frames: number): void | Promise<void>;
+    complete?(meta: { chunks: number; frames: number; durationSeconds: number }): void | Promise<void>;
+};
 type DjMixState = 'recording' | 'stopping' | 'done' | 'cancelled' | 'failed';
 export type DjMixRecorder = {
     readonly state: DjMixState;
@@ -99,6 +111,8 @@ type DjMixRecordingOptions = {
     confirmLocalRecordExport: boolean;
     maxSeconds?: number;
     signal?: AbortSignal;
+    /** DJ4.49: when provided, PCM chunks are streamed out instead of buffered into one ArrayBuffer. */
+    chunkSink?: DjChunkSink;
 };
 
 export function getDjRecordingBlocker(assets: readonly DjRecordingAsset[], confirmLocalRecordExport: boolean) {
@@ -147,14 +161,19 @@ function credits(assets: readonly DjRecordingAsset[]): RecordingAssetCredit[] {
     });
 }
 
-export function djMixFrameLimit(sampleRate: number, requestedSeconds = DJ_MIX_MAX_SECONDS) {
+export function djMixFrameLimit(
+    sampleRate: number,
+    requestedSeconds = DJ_MIX_MAX_SECONDS,
+    maxSeconds = DJ_MIX_MAX_SECONDS,
+    maxBytes = DJ_MIX_MAX_PCM_BYTES,
+) {
     if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 192000) {
         throw new Error('This audio sample rate is not supported for DJ recording.');
     }
-    if (!Number.isFinite(requestedSeconds) || requestedSeconds < 0.25 || requestedSeconds > DJ_MIX_MAX_SECONDS) {
-        throw new Error(`Choose a DJ recording limit from 0.25 to ${DJ_MIX_MAX_SECONDS} seconds.`);
+    if (!Number.isFinite(requestedSeconds) || requestedSeconds < 0.25 || requestedSeconds > maxSeconds) {
+        throw new Error(`Choose a DJ recording limit from 0.25 to ${maxSeconds} seconds.`);
     }
-    return Math.min(Math.floor(requestedSeconds * sampleRate), DJ_MIX_MAX_PCM_BYTES / FRAME_BYTES);
+    return Math.min(Math.floor(requestedSeconds * sampleRate), maxBytes / FRAME_BYTES);
 }
 
 /** PCM is produced by the audio thread in WAV byte order. No extra float copies. */
@@ -231,7 +250,7 @@ type WorkletMessage =
  * output is silent; it cannot add audio to the master or capture a device/iframe.
  */
 export async function startDjMixRecording({
-    source, assets, confirmLocalRecordExport, maxSeconds, signal,
+    source, assets, confirmLocalRecordExport, maxSeconds, signal, chunkSink,
 }: DjMixRecordingOptions): Promise<DjMixRecorder> {
     const blocker = getDjRecordingBlocker(assets, confirmLocalRecordExport);
     if (blocker) throw new Error(blocker);
@@ -241,7 +260,9 @@ export async function startDjMixRecording({
         throw new Error('Start the DJ audio engine in a browser that supports audio recording.');
     }
     const { sampleRate } = context;
-    const limitFrames = djMixFrameLimit(sampleRate, maxSeconds);
+    const limitFrames = chunkSink
+        ? djMixFrameLimit(sampleRate, maxSeconds ?? DJ_CHUNKED_MAX_SECONDS, DJ_CHUNKED_MAX_SECONDS, Number.MAX_SAFE_INTEGER)
+        : djMixFrameLimit(sampleRate, maxSeconds);
     await loadUntilAbort(context, signal);
     if (signal?.aborted) throw cancelledError();
     if (context.state !== 'running') throw new Error('The DJ audio engine stopped before recording started.');
@@ -255,6 +276,8 @@ export async function startDjMixRecording({
 
     const chunks: ArrayBuffer[] = [];
     const marks: (DjMixCueEvent & { frame: number; scheduledAudioTime?: number })[] = [];
+    const pendingWrites: Promise<void>[] = [];
+    let chunkCount = 0;
     let frames = 0;
     let firstFrame: number | undefined;
     let state: DjMixState = 'recording';
@@ -283,6 +306,7 @@ export async function startDjMixRecording({
         }
         chunks.length = 0;
         marks.length = 0;
+        pendingWrites.length = 0;
     }
     function fail(error: Error, terminalState: 'failed' | 'cancelled' = 'failed') {
         if (!active()) return;
@@ -290,13 +314,15 @@ export async function startDjMixRecording({
         cleanup();
         reject(error);
     }
-    function finish(message: Extract<WorkletMessage, { type: 'done' }>) {
+    async function finish(message: Extract<WorkletMessage, { type: 'done' }>) {
         if (firstFrame === undefined || frames !== message.frames || frames === 0) {
             return fail(new Error('No complete DJ audio was captured.'));
         }
         const start = firstFrame;
         try {
-            const wav = djMixPcmToWav(chunks, frames, sampleRate);
+            await Promise.all(pendingWrites);
+            if (chunkSink) await chunkSink.complete?.({ chunks: chunkCount, frames, durationSeconds: frames / sampleRate });
+            const wav = chunkSink ? new ArrayBuffer(0) : djMixPcmToWav(chunks, frames, sampleRate);
             const cueSheet: DjMixCueSheet = {
                 version: 1, sampleRate, frames, durationSeconds: frames / sampleRate,
                 stopReason: message.reason, assets: assetCredits,
@@ -306,6 +332,7 @@ export async function startDjMixRecording({
                     ...(scheduledAudioTime !== undefined ? { scheduledOffsetSeconds: Math.max(0, (Math.round(scheduledAudioTime * sampleRate) - start) / sampleRate) } : {}),
                     offsetSeconds: Math.max(0, frame - start) / sampleRate,
                 })),
+                ...(chunkSink ? { chunkCount, streamed: true } : {}),
             };
             state = 'done';
             cleanup();
@@ -323,10 +350,22 @@ export async function startDjMixRecording({
         } else if (data?.type === 'pcm' && firstFrame !== undefined && data.buffer instanceof ArrayBuffer &&
             Number.isInteger(data.frames) && data.frames > 0 && frames + data.frames <= limitFrames &&
             data.buffer.byteLength === data.frames * FRAME_BYTES) {
-            chunks.push(data.buffer);
+            if (chunkSink) {
+                const index = chunkCount++;
+                try {
+                    const written = chunkSink.write(data.buffer, index, data.frames);
+                    if (written && typeof (written as Promise<void>).then === 'function') {
+                        pendingWrites.push(Promise.resolve(written).catch(() => fail(new Error('The DJ recording chunk could not be stored.'))));
+                    }
+                } catch {
+                    return fail(new Error('The DJ recording chunk could not be stored.'));
+                }
+            } else {
+                chunks.push(data.buffer);
+            }
             frames += data.frames;
         } else if (data?.type === 'done' && (data.reason === 'user' || data.reason === 'limit')) {
-            finish(data);
+            void finish(data);
         } else {
             fail(new Error('The DJ recording returned an invalid audio block.'));
         }

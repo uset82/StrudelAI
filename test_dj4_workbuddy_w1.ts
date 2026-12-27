@@ -1158,7 +1158,6 @@ test('DJ4.16 speaker health: 1- and 2-beat rests are intentional, real dropouts 
     assert.equal(captureModeFor({}), 'off');
 
     // At 120 BPM one beat is 500 ms; a 100 ms tick is the frame size.
-    const beat = 500;
 
     // Silence before any sound is ever heard is not a dropout.
     const cold = new SpeakerHealthTracker({ bpm: 120 });

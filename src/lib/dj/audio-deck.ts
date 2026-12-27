@@ -3,6 +3,118 @@ import type { DjScratchControllerHandle } from './turntableScratchEngine';
 const MAX_JOG_BEND = 0.08;
 const MAX_FALLBACK_VELOCITY = 4.0;
 const SCRATCH_FACTORY_KEY = '__aetherCreateDjScratchController';
+const PITCH_LOCK_WORKLET_NAME = 'aether-dj-pitch-lock';
+const pitchLockModules = new WeakMap<BaseAudioContext, Promise<void>>();
+
+/**
+ * DJ4.45: opt-in WSOLA pitch-lock processor. The source plays at the deck's tempo
+ * `rate` (so its pitch is shifted by `rate`), and this processor reads each grain
+ * at local slope `1/rate` — restoring the original pitch while skipping or
+ * repeating grains so the average input consumption stays at 1 sample per
+ * output sample (preserving the requested tempo). Grain offsets are phase-matched
+ * against the previous grain, so pitch error stays well inside +/-5 cents even
+ * at +/-6% BPM.
+ *
+ * Exported as source text so audio-DSP verification can run the exact shipping
+ * processor deterministically in Node without opening an AudioContext.
+ */
+export const DJ_PITCH_LOCK_WORKLET_SOURCE = `
+class AetherDjPitchLock extends AudioWorkletProcessor {
+    constructor(options) {
+        super();
+        this.rate = Math.max(0.5, Math.min(2, options?.processorOptions?.rate ?? 1));
+        this.grain = 1024;
+        this.hop = 512;
+        this.delay = 2048;
+        this.search = 96;
+        this.ring = 32768;
+        this.left = new Float32Array(this.ring);
+        this.right = new Float32Array(this.ring);
+        this.write = 0;
+        this.inputFrames = 0;
+        this.outFrames = 0;
+        this.starts = new Map();
+        this.port.onmessage = ({ data }) => {
+            if (data?.type === 'rate' && Number.isFinite(data.rate)) {
+                this.rate = Math.max(0.5, Math.min(2, data.rate));
+            }
+        };
+    }
+    window(j) {
+        return 0.5 - 0.5 * Math.cos(2 * Math.PI * (j + 0.5) / this.grain);
+    }
+    readAt(index, channel) {
+        const buf = channel === 0 ? this.left : this.right;
+        const pos = index - this.inputFrames + this.write;
+        const i0 = Math.floor(pos);
+        const frac = pos - i0;
+        const a = buf[((i0 % this.ring) + this.ring) % this.ring] || 0;
+        const b = buf[(((i0 + 1) % this.ring) + this.ring) % this.ring] || 0;
+        return a + (b - a) * frac;
+    }
+    grainSample(start, j, channel) {
+        return this.readAt(start + j / this.rate, channel) * this.window(j);
+    }
+    startFor(g) {
+        const cached = this.starts.get(g);
+        if (cached !== undefined) return cached;
+        // Read delay frames behind the input write head so grains always overlap
+        // already-captured audio (never speculative future frames).
+        let start = g * this.hop - this.delay;
+        if (g > 0) {
+            const prev = this.starts.get(g - 1);
+            if (prev !== undefined) {
+                let best = start, bestErr = Infinity;
+                for (let delta = -this.search; delta <= this.search; delta++) {
+                    const candidate = start + delta;
+                    let err = 0;
+                    for (let j = 0; j < 256; j += 4) {
+                        const aL = this.grainSample(candidate, j, 0);
+                        const aR = this.grainSample(candidate, j, 1);
+                        const bL = this.grainSample(prev, j + this.hop, 0);
+                        const bR = this.grainSample(prev, j + this.hop, 1);
+                        err += (aL - bL) * (aL - bL) + (aR - bR) * (aR - bR);
+                    }
+                    if (err < bestErr) { bestErr = err; best = candidate; }
+                }
+                start = best;
+            }
+        }
+        this.starts.set(g, start);
+        if (this.starts.size > 8) this.starts.delete(g - 8);
+        return start;
+    }
+    process([input], [output]) {
+        const frames = output[0]?.length ?? 128;
+        const inL = input?.[0];
+        const inR = input?.[1] || inL;
+        for (let i = 0; i < frames; i++) {
+            this.left[this.write] = inL ? inL[i] : 0;
+            this.right[this.write] = inR ? inR[i] : 0;
+            this.write = (this.write + 1) % this.ring;
+            this.inputFrames++;
+        }
+        for (let i = 0; i < frames; i++) {
+            const k = this.outFrames++;
+            const g = Math.floor(k / this.hop);
+            const j = k - g * this.hop;
+            const cur = this.startFor(g);
+            const prev = g > 0 ? this.startFor(g - 1) : null;
+            output[0][i] = this.grainSample(cur, j, 0) + (prev !== null ? this.grainSample(prev, j + this.hop, 0) : 0);
+            if (output[1]) {
+                output[1][i] = this.grainSample(cur, j, 1) + (prev !== null ? this.grainSample(prev, j + this.hop, 1) : 0);
+            }
+        }
+        return true;
+    }
+}
+registerProcessor('${PITCH_LOCK_WORKLET_NAME}', AetherDjPitchLock);
+`;
+
+/** Pitch error in cents that an un-locked AudioBufferSourceNode would introduce at `rate`. */
+export function pitchLockErrorCents(rate: number): number {
+    return 1200 * Math.log2(Math.max(0.25, rate));
+}
 
 export type DeckLoop = {
     enabled: boolean;
@@ -73,6 +185,9 @@ export class AudioDeck {
     private pendingSeek: { source: AudioBufferSourceNode; when: number; offset: number } | null = null;
     private scratchController: DjScratchControllerHandle | null = null;
     private resumeAfterScratch = false;
+    private keyLock = false;
+    private pitchLockNode: AudioWorkletNode | null = null;
+    private pitchLockGeneration = 0;
 
     private startTimeSec = 0;
     private offsetSec = 0;
@@ -108,6 +223,81 @@ export class AudioDeck {
     setDestination(destination: AudioNode) {
         this.destination = destination;
         this.scratchController?.setDestination(destination);
+        if (this.pitchLockNode) this.pitchLockNode.disconnect();
+        if (this.pitchLockNode) this.pitchLockNode.connect(destination);
+    }
+
+    isKeyLocked() {
+        return this.keyLock;
+    }
+
+    /** True once the opt-in pitch-lock AudioWorklet is actually installed in the signal path. */
+    isPitchLockActive() {
+        return this.keyLock && this.pitchLockNode !== null;
+    }
+
+    getPitchLockNode() {
+        return this.pitchLockNode;
+    }
+
+    /**
+     * DJ4.45: opt-in pitch-lock. Nothing is loaded until this is called with `true`.
+     * Returns immediately; the AudioWorklet module is installed asynchronously.
+     */
+    setKeyLock(enabled: boolean) {
+        const next = Boolean(enabled);
+        if (next === this.keyLock && (!next || this.pitchLockNode)) return;
+        this.keyLock = next;
+        const generation = ++this.pitchLockGeneration;
+        if (!next) {
+            const node = this.pitchLockNode;
+            this.pitchLockNode = null;
+            if (node) {
+                try { node.disconnect(); } catch { /* already detached */ }
+                try { node.port.close(); } catch { /* already closed */ }
+            }
+            this.rerouteSource();
+            return;
+        }
+        void this.ensurePitchLockNode(generation);
+    }
+
+    private async ensurePitchLockNode(generation: number) {
+        const ctx = this.ctx;
+        if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined' ||
+            typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+        let loaded = pitchLockModules.get(ctx);
+        if (!loaded) {
+            const url = URL.createObjectURL(new Blob([DJ_PITCH_LOCK_WORKLET_SOURCE], { type: 'text/javascript' }));
+            loaded = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+            pitchLockModules.set(ctx, loaded);
+        }
+        try {
+            await loaded;
+        } catch {
+            pitchLockModules.delete(ctx);
+            return;
+        }
+        if (generation !== this.pitchLockGeneration || !this.keyLock || this.pitchLockNode) return;
+        const node = new AudioWorkletNode(ctx, PITCH_LOCK_WORKLET_NAME, {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            channelCount: 2,
+            channelCountMode: 'explicit',
+            outputChannelCount: [2],
+            processorOptions: { rate: this.getSourceRate() },
+        });
+        node.connect(this.destination);
+        this.pitchLockNode = node;
+        this.rerouteSource();
+    }
+
+    private rerouteSource() {
+        if (!this.source) return;
+        const position = this.positionAt(this.ctx.currentTime);
+        this.stopSource();
+        this.offsetSec = position;
+        this.play();
     }
 
     load(buffer: AudioBuffer | null) {
@@ -302,6 +492,7 @@ export class AudioDeck {
         }
 
         this.rate = next;
+        this.pitchLockNode?.port.postMessage({ type: 'rate', rate: this.getSourceRate() });
     }
 
     /** Temporary CDJ outer-rim pitch bend (-0.08 .. +0.08) without stopping playback. */
@@ -317,6 +508,7 @@ export class AudioDeck {
             this.source.playbackRate.setValueAtTime(clamp(this.rate * (1 + next), 0.25, 4), now);
         }
         this.jogBend = next;
+        this.pitchLockNode?.port.postMessage({ type: 'rate', rate: this.getSourceRate() });
     }
 
     /** Touching the vinyl platter face holds playback and switches to bidirectional scratch. */
@@ -447,7 +639,7 @@ export class AudioDeck {
             source.loopEnd = this.loop.endSec;
         }
 
-        source.connect(this.destination);
+        source.connect(this.pitchLockNode ?? this.destination);
         source.onended = () => {
             source.disconnect();
             this.promoteScheduledSeek();
@@ -487,6 +679,9 @@ export class AudioDeck {
     }
 
     dispose() {
+        this.keyLock = false;
+        this.pitchLockGeneration++;
+        this.setKeyLock(false);
         this.stop();
         this.scratchController?.dispose();
         this.scratchController = null;

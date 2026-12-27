@@ -9,8 +9,9 @@ import {
     type HostedRehearseCommand,
     type HostedSlotFillCommand,
     type HostedTakeControlCommand,
+    type HostedV14PerformEnvelope,
 } from './hostedLanes';
-import type { EarlyMoveRejectionDetail } from '@/lib/dj/dj4Contracts';
+import type { EarlyMoveRejectionDetail, HybridDjEnginePort } from '@/lib/dj/dj4Contracts';
 import { quartersIn } from '../strudel/meter';
 
 export type BrowserPerformAction = 'start' | 'stop';
@@ -588,4 +589,104 @@ export function createBrowserPerformSession({ allowed, batchLimit = 1, isAudioUn
             return clock ? earliestSafeBarOf(clock) : null;
         },
     };
+}
+
+// ── DJ4.46 / DS-W2: v1.4 `perform.v14` consumer adapter for HybridDjEnginePort ─
+
+/** Read the atomic v1.4 bundle / cue-control envelope carried on a `perform` command. */
+export function v14EnvelopeOf(command: BrowserPerformerCommand): HostedV14PerformEnvelope | null {
+    return command.v14 ?? null;
+}
+
+export interface V14HybridConsumerOptions {
+    /** Full v14 consumer (e.g. `HybridDjEngine.applyV14Envelope`). */
+    applyV14?: (envelope: HostedV14PerformEnvelope, context: { requestId: string; targetBar?: number }) => boolean | Promise<boolean>;
+    /** Fallback clock when the session clock is not supplied. */
+    clock?: () => BrowserMusicalClock | null;
+    leadMs?: number;
+}
+
+/**
+ * Wire a `HybridDjEnginePort` into `createBrowserPerformSession({ performer })`.
+ * Rejects v14 moves that land inside the lead time with `earliestSafeBar` /
+ * `retryAfterMs`, and executes the envelope atomically once armed.
+ */
+export function createV14HybridPerformerPort(
+    engine: HybridDjEnginePort,
+    options: V14HybridConsumerOptions = {},
+): BrowserPerformerPort {
+    const lead = options.leadMs ?? BROWSER_PERFORM_LEAD_MS;
+    const readClock = () => options.clock?.() ?? null;
+    const earliestSafeBar = (clock: BrowserMusicalClock): number => {
+        const quarters = quartersIn(clock.meter ?? '4/4');
+        const barMs = (60_000 / clock.bpm) * quarters;
+        const remainingInBarMs = Math.max(0, barMs - Math.max(0, clock.beat - 1) * (60_000 / clock.bpm));
+        const barsNeeded = remainingInBarMs >= lead ? 1 : 1 + Math.ceil((lead - remainingInBarMs) / barMs);
+        return clock.bar + barsNeeded;
+    };
+    const targetOf = (command: BrowserPerformerCommand): number | undefined => {
+        const envelope = command.v14;
+        return command.targetBar ?? (envelope?.kind === 'cue_control' ? envelope.targetBar : undefined);
+    };
+    return {
+        check(command) {
+            const targetBar = targetOf(command);
+            const clock = readClock();
+            if (targetBar !== undefined && clock) {
+                const safe = earliestSafeBar(clock);
+                if (targetBar < safe) {
+                    const barMs = (60_000 / clock.bpm) * quartersIn(clock.meter ?? '4/4');
+                    const remainingInBarMs = Math.max(0, barMs - Math.max(0, clock.beat - 1) * (60_000 / clock.bpm));
+                    const retryAfterMs = Math.max(0, Math.ceil(remainingInBarMs + Math.max(0, targetBar - clock.bar - 1) * barMs));
+                    return { ok: false, reason: 'late', earliestSafeBar: safe, retryAfterMs };
+                }
+            }
+            return { ok: true, targetBar };
+        },
+        async execute(command, requestId, expiresAt) {
+            if (Date.now() > expiresAt) return false;
+            const envelope = v14EnvelopeOf(command);
+            if (envelope) {
+                if (options.applyV14) return Boolean(await options.applyV14(envelope, { requestId, targetBar: targetOf(command) }));
+                return applyV14Directly(engine, envelope);
+            }
+            return false;
+        },
+    };
+}
+
+/** Minimal direct application when no richer `applyV14` callback is supplied. */
+function applyV14Directly(engine: HybridDjEnginePort, envelope: HostedV14PerformEnvelope): boolean {
+    if (envelope.kind !== 'bundle') return false;
+    for (const op of envelope.deckOps ?? []) {
+        if (op.action === 'play' && !engine.setDeckPlay(op.deck, true)) return false;
+        if (op.action === 'pause' && !engine.setDeckPlay(op.deck, false)) return false;
+        if (op.action === 'mode' && (op.value === 'stereo' || op.value === 'stems')) {
+            if (!engine.setDeckMode(op.deck, op.value).ok) return false;
+        }
+        if (op.action === 'key_lock' && !engine.setKeyLock(op.deck, Boolean(op.value)).ok) return false;
+    }
+    for (const op of envelope.stemOps ?? []) {
+        const stems = op.stem === 'all' ? (['drums', 'bass', 'vocals', 'other'] as const) : [op.stem];
+        for (const stem of stems) {
+            if (op.action === 'restore') {
+                if (!engine.restoreAllStems(op.deck).ok) return false;
+            } else {
+                const patch = op.action === 'mute' ? { muted: op.value === undefined ? true : Boolean(op.value) }
+                    : op.action === 'solo' ? { solo: op.value === undefined ? true : Boolean(op.value) }
+                    : op.action === 'gain' && typeof op.value === 'number' ? { gain: op.value }
+                    : null;
+                if (!patch || !engine.setStemState(op.deck, stem, patch).ok) return false;
+            }
+        }
+    }
+    if (envelope.transition) {
+        const res = engine.scheduleHybridTransition({
+            from: envelope.transition.from,
+            bars: envelope.transition.bars,
+            style: envelope.transition.style,
+        });
+        if (!res.ok) return false;
+    }
+    return true;
 }
