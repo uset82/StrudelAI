@@ -2557,3 +2557,82 @@ test('live-cli timeline reads real PerformanceTimeline logs: ms and bar/beat bar
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+// ── CH2.11: client idempotency and retries ────────────────────────────────────────────────────
+
+test('CH2.11 client idempotency and retries: a lost reply, a slow model and an interrupted call never repeat a move', async () => {
+    const harness = await makeHostedHarness();
+    try {
+        const { client } = await harness.connectHttp('ds-w2-retries');
+        try {
+            const snap = baseTakeStatus({ nextCues: [{ requestId: 'cue-retry', label: 'Retry cue', targetBar: 8, kind: 'score' }] });
+            const owner = await harness.startOwner({ takeStatus: snap, projectId: 'ds-w2-retries' });
+            await callOk(client, 'hosted_pair_redeem', { code: owner.code });
+
+            const bundleArgs = {
+                idempotencyKey: 'lost-reply-bundle',
+                targetBar: 13,
+                label: 'Lost reply bundle',
+                deckOps: [{ deck: 'A', action: 'play' }],
+                codeEdits: [{ trackId: 'melody', source: 'note("d4 f4 a4 d5").s("sine").gain(0.32)' }],
+            };
+            // 1) First call succeeds server-side, but the client treats the reply as lost.
+            const first = await callOk(client, 'hosted_bundle_schedule', bundleArgs);
+            assert.equal(first.status, 'pending');
+            // 2) Slow model / slow caller: the retry arrives seconds later with the SAME idempotency key.
+            harness.bumpNow(3000);
+            const retried = await callOk(client, 'hosted_bundle_schedule', bundleArgs);
+            assert.equal(retried.requestId, first.requestId);
+            assert.equal(retried.expiresAt, first.expiresAt, 'a retry must not extend or replace the original command');
+            assert.equal(retried.status, 'pending');
+            // 3) Owner sync delivers exactly ONE command for that key, even when the browser polls twice before acking.
+            const deliveredFor = (sync: any, requestId: string) => (sync.commands ?? []).filter((cmd: any) => cmd.requestId === requestId);
+            const sync1 = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            assert.equal(deliveredFor(sync1, 'lost-reply-bundle').length, 1);
+            assert.equal(deliveredFor(sync1, 'lost-reply-bundle')[0].command.v14.kind, 'bundle');
+            const sync2 = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            assert.equal(deliveredFor(sync2, 'lost-reply-bundle').length, 1, 'at-least-once redelivery repeats the same requestId, never a duplicate move');
+            // 4) Ack armed + applied; an interrupted call retried afterwards reads the current state and never re-schedules.
+            await harness.syncSnapshot(owner, snap, { maxCommands: 8, commandAcks: [{ requestId: 'lost-reply-bundle', status: 'armed', targetBar: 13 }] });
+            const appliedSync = await harness.syncSnapshot(owner, snap, { commandUpdates: [{ requestId: 'lost-reply-bundle', status: 'applied', actualBar: 13 }] });
+            assert.equal(appliedSync.commandUpdateResults.every((result: any) => result.accepted === true), true);
+            const afterApplied = await callOk(client, 'hosted_bundle_schedule', bundleArgs);
+            assert.equal(afterApplied.requestId, first.requestId);
+            assert.equal(afterApplied.status, 'applied');
+            assert.equal(afterApplied.actualBar, 13);
+            assert.equal(afterApplied.expiresAt, first.expiresAt);
+            const sync3 = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            assert.equal(deliveredFor(sync3, 'lost-reply-bundle').length, 0, 'an acked command is never redelivered');
+            // 5) Same key + different payload -> request_conflict; the existing command is untouched.
+            assert.equal((await callErrCode(client, 'hosted_bundle_schedule', { ...bundleArgs, targetBar: 14 })).code, 'request_conflict');
+            const status = await callOk(client, 'hosted_command_status', { requestId: 'lost-reply-bundle' });
+            assert.equal(status.status, 'applied');
+            assert.equal(status.actualBar, 13);
+
+            // 6) Deck perform has the same lost-reply semantics.
+            const deckArgs = { idempotencyKey: 'lost-reply-deck', deck: 'A', action: 'transition', bars: 8, style: 'filter_blend', targetBar: 12 };
+            const deckFirst = await callOk(client, 'hosted_deck_perform', deckArgs);
+            harness.bumpNow(1500);
+            const deckRetry = await callOk(client, 'hosted_deck_perform', deckArgs);
+            assert.equal(deckRetry.requestId, deckFirst.requestId);
+            assert.equal(deckRetry.expiresAt, deckFirst.expiresAt);
+            const deckSync = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            assert.equal(deliveredFor(deckSync, 'lost-reply-deck').length, 1);
+
+            // 7) Cue replace replay after a lost reply: same key returns the same command and schedules it once.
+            const replaceArgs = { requestId: 'cue-retry', idempotencyKey: 'lost-reply-replace', source: 's("bd*4, ~ cp ~ cp")', beatPhase: 0.94 };
+            const repFirst = await callOk(client, 'hosted_cue_replace', replaceArgs);
+            const repRetry = await callOk(client, 'hosted_cue_replace', replaceArgs);
+            assert.equal(repRetry.requestId, repFirst.requestId);
+            assert.equal(repRetry.expiresAt, repFirst.expiresAt);
+            assert.equal(repRetry.replay, true);
+            const repSync = await harness.syncSnapshot(owner, snap, { maxCommands: 8 });
+            assert.equal(deliveredFor(repSync, 'lost-reply-replace').length, 1);
+            assert.equal(deliveredFor(repSync, 'lost-reply-replace')[0].command.v14.kind, 'cue_control');
+        } finally {
+            await client.close();
+        }
+    } finally {
+        await harness.close();
+    }
+});
