@@ -510,9 +510,13 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         let wasPaired = false;
         let retryDelay = 750;
         let lastSentDjAck: StudioPairingAck | undefined;
-        // DJ4.30: one batch the server keeps refusing is dropped after a bounded number of tries.
-        let refused: { head: HostedCommandUpdate | null; count: number } = { head: null, count: 0 };
-        const isCurrent = () => !controller.signal.aborted && currentSession.current === session;
+// DJ4.30: one batch the server keeps refusing is dropped after a bounded number of tries.
+let refused: { head: HostedCommandUpdate | null; count: number } = { head: null, count: 0 };
+// DJ4.30: the reviewed ack can be refused independently of the command-update batch.
+// Track its refusals with a separate counter so a poisoned reviewed ack is evicted
+// after MAX_REFUSED_SYNCS even when the batch is empty.
+let reviewedRefusals: { head: string | null; count: number } = { head: null, count: 0 };
+const isCurrent = () => !controller.signal.aborted && currentSession.current === session;
         const perform = createBrowserPerformSession({
             allowed: Boolean(session.relay.prefix),
             batchLimit: session.relay.prefix ? 8 : 1,
@@ -588,7 +592,6 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             let sentCommandUpdates: HostedCommandUpdate[] = [];
             let sentDjUpdate: ReturnType<typeof session.dj.update> | undefined;
             let sentReviewedRequestId: string | null = null;
-            let reviewedRefusals = { head: null as string | null, count: 0 };
             try {
                 const now = Date.now();
                 if (now >= session.expiresAt || (session.direct && !session.direct.isOpen())) {

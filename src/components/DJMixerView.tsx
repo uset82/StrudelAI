@@ -2946,10 +2946,12 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, hybri
     useEffect(() => {
         if (!hybridEngine) return;
         const unsub = hybridEngine.subscribe(() => {
-            // Hybrid engine drives its own state; the port is polled via getSnapshot.
+            // Hybrid engine drives its own state; tick a render so the port's
+            // getSnapshot is re-polled on every engine update.
+            setDjAudioVersion((v) => v + 1);
         });
         return () => unsub();
-    }, [hybridEngine]);
+    }, [hybridEngine, setDjAudioVersion]);
 
     React.useImperativeHandle(actionsRef, (): DjLocalActions => ({
         view() {
@@ -2973,8 +2975,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, hybri
         },
         cancelRemote() { cancelTransition('IDE transition cancelled: pairing revoked.', 'revoked'); },
         isAudioUnlocked, play: (deck, allowUnlock) => {
-            void allowUnlock;
-            return enginePortRef.current!.setDeckPlay(deck, true);
+            if (hybridEngine) return enginePortRef.current!.setDeckPlay(deck, true);
+            return playDeck(deck, allowUnlock);
         }, stop: stopDjDecks,
         perform(intent) {
             if (!isAudioUnlocked()) return false;
@@ -3373,8 +3375,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, hybri
                         jump={beatJump('A')}
                         onPadRelease={(i) => handlePadRelease('A', i)}
                     >
-                    <DjKeyLockBadge deck="A" snapshot={enginePortRef.current!.getSnapshot().deckA} />
-                    <DjStemStrip deck="A" snapshot={enginePortRef.current!.getSnapshot().deckA} recordingActive={recordingActive} />
+                    <DjKeyLockBadge deck="A" snapshot={enginePortRef.current!.getSnapshot().deckA} onToggle={(enabled) => enginePortRef.current!.setKeyLock('A', enabled)} />
+                    <DjStemStrip deck="A" snapshot={enginePortRef.current!.getSnapshot().deckA} recordingActive={recordingActive} onStemState={(stem, patch) => enginePortRef.current!.setStemState('A', stem, patch)} onRestoreAll={() => enginePortRef.current!.restoreAllStems('A')} onModeChange={(mode) => enginePortRef.current!.setDeckMode('A', mode)} />
                 </DeckPanel>
 
                     <MixerPanel
@@ -3660,8 +3662,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, hybri
                         jump={beatJump('B')}
                         onPadRelease={(i) => handlePadRelease('B', i)}
                     >
-                    <DjKeyLockBadge deck="B" snapshot={enginePortRef.current!.getSnapshot().deckB} />
-                    <DjStemStrip deck="B" snapshot={enginePortRef.current!.getSnapshot().deckB} recordingActive={recordingActive} />
+                    <DjKeyLockBadge deck="B" snapshot={enginePortRef.current!.getSnapshot().deckB} onToggle={(enabled) => enginePortRef.current!.setKeyLock('B', enabled)} />
+                    <DjStemStrip deck="B" snapshot={enginePortRef.current!.getSnapshot().deckB} recordingActive={recordingActive} onStemState={(stem, patch) => enginePortRef.current!.setStemState('B', stem, patch)} onRestoreAll={() => enginePortRef.current!.restoreAllStems('B')} onModeChange={(mode) => enginePortRef.current!.setDeckMode('B', mode)} />
                 </DeckPanel>
             </div>
 
@@ -3729,7 +3731,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, hybri
                         <a href={demoTracks[0].sourcePage} target="_blank" rel="noreferrer" className="text-xs text-slate-300 underline">Source &amp; license</a>
                     </div>
                     <DJDownloadCatalog selectedId={nextDownloadCreditId} onSelect={setNextDownloadCreditId} disabled={mediaBusy} />
-                    <DjCrateBrowserPanel crate={crate ?? null} decks={{ A: enginePortRef.current!.getSnapshot().deckA, B: enginePortRef.current!.getSnapshot().deckB }} recordingActive={recordingActive} />
+                    <DjCrateBrowserPanel crate={crate ?? null} decks={{ A: enginePortRef.current!.getSnapshot().deckA, B: enginePortRef.current!.getSnapshot().deckB }} recordingActive={recordingActive} onLoadTrack={(deck, trackId) => enginePortRef.current!.loadTrack(deck, trackId)} />
                 </section>
 
                 <DJSetDraftPanel proposal={djSetProposal} active={active} mediaBusy={mediaBusy}

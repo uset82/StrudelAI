@@ -134,6 +134,20 @@ export function countRefusedSync(
     return { head: null, count: 0, drop: true };
 }
 
+/** Counts one refused sync for the reviewed ack, identified by requestId string instead of a
+ * HostedCommandUpdate. Same bounded-count semantics as countRefusedSync.
+ */
+export function countReviewedRefusals(
+    previous: { head: string | null; count: number },
+    requestId: string | null,
+    httpStatus: number | null,
+): { head: string | null; count: number; drop: boolean } {
+    if (!requestId || httpStatus === null || !DETERMINISTIC_REFUSAL_STATUSES.includes(httpStatus)) return { head: null, count: 0, drop: false };
+    const count = previous.head === requestId ? previous.count + 1 : 1;
+    if (count < MAX_REFUSED_SYNCS) return { head: requestId, count, drop: false };
+    return { head: null, count: 0, drop: true };
+}
+
 export interface PairingSyncTrace {
     /** When this session first paired with an IDE. */
     pairedAtMs: number | null;

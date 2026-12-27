@@ -36,7 +36,9 @@ try {
         await page.goto(origin + '/?room=dj-qa-' + width + '-' + height + '-' + Date.now() + '#studio=djmixer', {
             waitUntil: 'domcontentloaded',
         });
-        await page.locator('[data-dj-hybrid-master]').waitFor({ state: 'attached', timeout: 30000 });
+        // Click the DJ workspace button so DJMixerView is no longer display: none
+        await page.locator('button[aria-label="DJ"]').click();
+        await page.locator('[data-dj-hybrid-master]').waitFor({ state: 'visible', timeout: 30000 });
 
         const activity = await qa.activity();
         console.log('  cold-load spies:', JSON.stringify(activity));

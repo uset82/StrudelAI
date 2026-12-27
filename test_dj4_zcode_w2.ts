@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-    countRefusedSync, refusedCommandUpdates, rejectedUpdateRow,
+    countRefusedSync, countReviewedRefusals, refusedCommandUpdates, rejectedUpdateRow,
 } from './src/components/dj/pairingSyncTrace';
 import type { HostedCommandUpdate } from './src/lib/studio/hostedLanes';
 
@@ -77,15 +77,15 @@ test('DJ4.64 Wave 1 components are mounted in DJMixerView', () => {
         'DjHybridMasterHud is mounted with engine snapshot');
     assert.match(source, /<DjFohEarsHud read=\{fohEars\} active=\{active\} \/>/,
         'DjFohEarsHud is mounted with fohEars read');
-    assert.match(source, /<DjKeyLockBadge deck="A" snapshot=\{enginePortRef\.current!\.getSnapshot\(\)\.deckA\} \/>/,
+    assert.match(source, /<DjKeyLockBadge deck="A" snapshot=\{enginePortRef\.current!\.getSnapshot\(\)\.deckA\} /,
         'Deck A key lock badge is mounted');
-    assert.match(source, /<DjKeyLockBadge deck="B" snapshot=\{enginePortRef\.current!\.getSnapshot\(\)\.deckB\} \/>/,
-        'Deck B key lock badge is mounted');
-    assert.match(source, /<DjStemStrip deck="A" snapshot=\{enginePortRef\.current!\.getSnapshot\(\)\.deckA\}/,
+    assert.match(source, /<DjStemStrip deck="A" snapshot=\{enginePortRef\.current!\.getSnapshot\(\)\.deckA\} /,
         'Deck A stem strip is mounted');
-    assert.match(source, /<DjStemStrip deck="B" snapshot=\{enginePortRef\.current!\.getSnapshot\(\)\.deckB\}/,
+    assert.match(source, /<DjKeyLockBadge deck="B" snapshot=\{enginePortRef\.current!\.getSnapshot\(\)\.deckB\} /,
+        'Deck B key lock badge is mounted');
+    assert.match(source, /<DjStemStrip deck="B" snapshot=\{enginePortRef\.current!\.getSnapshot\(\)\.deckB\} /,
         'Deck B stem strip is mounted');
-    assert.match(source, /<DjCrateBrowserPanel crate=\{crate \?\? null\} decks=\{\{ A: enginePortRef\.current!\.getSnapshot\(\)\.deckA, B: enginePortRef\.current!\.getSnapshot\(\)\.deckB \}\} recordingActive=\{recordingActive\} \/>/,
+    assert.match(source, /<DjCrateBrowserPanel crate=\{crate \?\? null\} decks=\{\{ A: enginePortRef\.current!\.getSnapshot\(\)\.deckA, B: enginePortRef\.current!\.getSnapshot\(\)\.deckB \}\} recordingActive=\{recordingActive\} /,
         'Crate browser panel is mounted');
 });
 
@@ -142,6 +142,16 @@ test('DJ4.65 an empty command-update batch still does not drop; reviewed-ack evi
     assert.deepEqual(memory, { head: null, count: 0, drop: false }, 'empty batch is not dropped');
     // The reviewed-ack eviction is handled by the independent reviewedRefusals counter
     // in StudioPairingPanel's poll catch block, which does not depend on sentCommandUpdates.
+});
+
+test('DJ4.65 three consecutive 409 polls evict the reviewed ack', () => {
+    let memory = { head: null as string | null, count: 0 };
+    memory = countReviewedRefusals(memory, 'rev-1', 409);
+    assert.deepEqual(memory, { head: 'rev-1', count: 1, drop: false });
+    memory = countReviewedRefusals(memory, 'rev-1', 409);
+    assert.deepEqual(memory, { head: 'rev-1', count: 2, drop: false });
+    memory = countReviewedRefusals(memory, 'rev-1', 409);
+    assert.deepEqual(memory, { head: null, count: 0, drop: true }, 'third refusal drops and evicts');
 });
 
 // ── DJ4.66: test_dj4_zcode_w2.ts itself is exercised ──────────────────────────
