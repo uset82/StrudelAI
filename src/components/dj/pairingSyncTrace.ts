@@ -25,6 +25,7 @@ const MAX_REJECTED_ROWS = 6;
  * those clear on their own, so the queue must be kept for them.
  */
 const DETERMINISTIC_REFUSAL_STATUSES: readonly number[] = [400, 409, 413, 422];
+export { DETERMINISTIC_REFUSAL_STATUSES };
 
 /** The same batch refused this many syncs in a row is dropped, well inside the 30 s lease. */
 export const MAX_REFUSED_SYNCS = 3;

@@ -27,7 +27,7 @@ import { editorError, type EditorCommand, type EditorCommandResult } from '@/lib
 import type { CodeEditorBridge } from '@/hooks/useCodeEditorBridge';
 import type { ControllerOwnershipView } from '@/lib/dj/dj4Contracts';
 import {
-    controllerOwnershipLabel, countRefusedSync, deriveControllerOwnership, emptyPairingSyncTrace, readCommandUpdateResults, readControllerState,
+    controllerOwnershipLabel, countRefusedSync, deriveControllerOwnership, DETERMINISTIC_REFUSAL_STATUSES, emptyPairingSyncTrace, MAX_REFUSED_SYNCS, readCommandUpdateResults, readControllerState,
     refusedCommandUpdates, rejectedUpdateRow, settleCommandUpdates, traceControlGranted, traceMusicianOverride, tracePaired,
     traceRejectedCommandUpdates, traceSyncFailed, traceSyncSucceeded, type PairingSyncTrace, type PairingTimelineMarks,
 } from './dj/pairingSyncTrace';
@@ -588,6 +588,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             let sentCommandUpdates: HostedCommandUpdate[] = [];
             let sentDjUpdate: ReturnType<typeof session.dj.update> | undefined;
             let sentReviewedRequestId: string | null = null;
+            let reviewedRefusals = { head: null as string | null, count: 0 };
             try {
                 const now = Date.now();
                 if (now >= session.expiresAt || (session.direct && !session.direct.isOpen())) {
@@ -695,6 +696,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (djUpdate) session.dj.sent(djUpdate);
                 else if (queueRef && settled.queue.length !== queueRef.current.length) queueRef.current = settled.queue;
                 refused = { head: null, count: 0 };
+                reviewedRefusals = { head: null, count: 0 };
                 setTrace((previous) => traceRejectedCommandUpdates(previous, settled.rejected));
                 setTrace((previous) => traceSyncSucceeded(previous, { paired: result.paired === true, controllerState: readControllerState(result.controllerState) }, Date.now()));
                 if (djAck && outgoing === djAck) lastSentDjAck = djAck;
@@ -851,6 +853,20 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     const queueRef = currentProps.current.commandUpdateQueueRef;
                     if (queueRef) queueRef.current = queueRef.current.filter((item) => !sentCommandUpdates.includes(item));
                     setTrace((previous) => traceRejectedCommandUpdates(previous, refusedCommandUpdates(sentCommandUpdates, error.status, Date.now())));
+                }
+                // Track deterministic refusals for the reviewed ack independently of the command-update batch.
+                // A poisoned reviewed ack can be refused with 400/409 even when the batch is empty,
+                // so it needs its own counter to evict it after MAX_REFUSED_SYNCS refusals.
+                if (error instanceof PairingRefused && DETERMINISTIC_REFUSAL_STATUSES.includes(error.status) && sentReviewedRequestId) {
+                    const head = sentReviewedRequestId;
+                    const count = reviewedRefusals.head === head ? reviewedRefusals.count + 1 : 1;
+                    if (count >= MAX_REFUSED_SYNCS) {
+                        reviewedAcks.current.delete(head);
+                        sentReviewedRequestId = null;
+                        reviewedRefusals = { head: null, count: 0 };
+                    } else {
+                        reviewedRefusals = { head, count };
+                    }
                 }
                 setTrace((previous) => traceSyncFailed(previous));
                 setPaired(false);

@@ -51,7 +51,7 @@ import { acquireDjStrudelRouting, DJ_STRUDEL_ORBITS } from '@/lib/dj/strudelRout
 import { TRACK_LIBRARY } from '@/lib/dj/patternLibrary';
 import { createDjDeckSampler, createDjSamplerBank, DJ_SAMPLER_LABELS } from '@/lib/dj/sampler';
 import { cancelDjTransition, djTransitionGains, getDjTransitionFraction, planDjTransition, scheduleDjTransition, type DjTransitionIntent, type DjTransitionPlan } from '@/lib/dj/transition';
-import type { ControllerOwnershipView, CrateManifestV1, DeckStemControlState, DjDeckId, DjStemId, DjTransitionBarsV4, DjTransitionStyleV4, DeckPlaybackMode, HybridDeckSnapshot, HybridDjEnginePort, HybridMasterSnapshot, HearingV3Summary } from '@/lib/dj/dj4Contracts';
+import type { CrateManifestV1, DeckStemControlState, DjDeckId, DjStemId, DjTransitionBarsV4, DjTransitionStyleV4, DeckPlaybackMode, HybridDeckSnapshot, HybridDjEnginePort, HybridMasterSnapshot, HearingV3Summary } from '@/lib/dj/dj4Contracts';
 import { DJ_STEM_IDS } from '@/lib/dj/dj4Contracts';
 import type { DjDeckView } from '@/lib/studio/browser-dj-session';
 import type { StudioDjSetPlan } from '@/lib/studio/djSetPlan';
@@ -181,6 +181,9 @@ interface DJMixerViewProps {
     bpm?: number;
     active?: boolean;
     ownsClock?: boolean;
+    hybridEngine?: HybridDjEnginePort | null;
+    fohEars?: () => HearingV3Summary | null;
+    crate?: CrateManifestV1 | null;
     transitionProposal?: { id: string; intent: DjTransitionIntent } | null;
     djSetProposal?: DJSetProposal | null;
     onDismissDjSet?: (id: string) => void;
@@ -246,7 +249,7 @@ async function decodeDemo(demo: typeof demoTracks[number], request: AbortSignal,
     };
 }
 
-export function DJMixerView({ bpm = 120, active = true, ownsClock = false, transitionProposal, djSetProposal, onDismissDjSet, actionsRef, onDjNotice, onTransitionEnd }: DJMixerViewProps) {
+export function DJMixerView({ bpm = 120, active = true, ownsClock = false, hybridEngine, fohEars, crate, transitionProposal, djSetProposal, onDismissDjSet, actionsRef, onDjNotice, onTransitionEnd }: DJMixerViewProps) {
     const [phonePanel, setPhonePanel] = useState<'A' | 'mix' | 'B'>('A');
     const cuePlayback = useRef<DjCuePreviewHandle>(null);
     const djLayerId = `dj-${useId()}`;
@@ -1036,14 +1039,6 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         raf = requestAnimationFrame(tick);
         return () => { cancelAnimationFrame(raf); audio.ctx.removeEventListener('statechange', stateChanged); };
     }, [transition, cancelTransition, markCueEvent, onTransitionEnd, scheduleMasterSignalVerification, setFaderPosition]);
-
-    useLayoutEffect(() => {
-        cancelPendingDemo('Set load cancelled when you left the DJ workspace. Your decks are unchanged.');
-    }, [active, cancelPendingDemo]);
-
-    useEffect(() => {
-        cancelTransition('Transition cancelled when you left the DJ workspace.');
-    }, [active, cancelTransition]);
 
     useEffect(() => {
         if (!beatMatchStatus) return;
@@ -2296,7 +2291,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         setMediaStatus({ message: `Cleared queued load for Deck ${deck}.` });
     }, []);
 
-    const isAudioUnlocked = () => active && localUnlock.current && djAudioRef.current?.ctx.state === 'running';
+    const isAudioUnlocked = () => localUnlock.current && djAudioRef.current?.ctx.state === 'running';
     const unlockDjAudio = async () => {
         const hostContext = detectHostAudioContext();
         const activation = readUserActivationState();
@@ -2370,7 +2365,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     };
     const playDeck = (deck: DeckId, allowUnlock: boolean) => {
         const a = deck === 'A';
-        if (!active || mediaRequest.current || (!allowUnlock && !isAudioUnlocked())) return false;
+        if (mediaRequest.current || (!allowUnlock && !isAudioUnlocked())) return false;
         const item = a ? deckAItem : deckBItem;
         if (item.kind !== 'uploaded') return false;
         if (a ? deckAPlaying : deckBPlaying) return true;
@@ -2828,11 +2823,10 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
 
     // ── HybridDjEnginePort adapter (DJ4.63–64) ──
     // Exposes the frozen HybridDjEnginePort as the API boundary for remote
-    // control. Delegates to the existing AudioDeck audio engine so no
-    // functionality is lost; the port, not AudioDeck, is the contract that
-    // remote clients (via dispatchDjSmartAction / browser-perform) consume.
+    // control. When a hybridEngine is passed in, it is used directly and
+    // subscribed to; otherwise a local AudioDeck-backed adapter is used.
     const enginePortRef = useRef<HybridDjEnginePort | null>(null);
-    enginePortRef.current = {
+    enginePortRef.current = hybridEngine ?? {
         getSnapshot(): HybridMasterSnapshot {
             const audio = djAudioRef.current;
             const crossfader = (crossfaderRef.current + 1) / 2;
@@ -2878,6 +2872,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             };
         },
         subscribe(_listener: (snapshot: HybridMasterSnapshot) => void): () => void {
+            void _listener;
             // Port is polled via getSnapshot, not push-based.
             return () => {};
         },
@@ -2897,19 +2892,35 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             }
         },
         setDeckMode(_deck: DjDeckId, _mode: DeckPlaybackMode): { ok: boolean; reason?: string } {
+            void _deck;
+            void _mode;
             return { ok: true }; // AudioDeck is stereo-only; mode is a no-op
         },
         setStemState(_deck: DjDeckId, _stem: DjStemId, _patch: Partial<DeckStemControlState>): { ok: boolean; reason?: string } {
+            void _deck;
+            void _stem;
+            void _patch;
             return { ok: true }; // AudioDeck has no stem model
         },
         restoreAllStems(_deck: DjDeckId): { ok: boolean; reason?: string } {
+            void _deck;
             return { ok: true };
         },
         setKeyLock(_deck: DjDeckId, _enabled: boolean): { ok: boolean; reason?: string } {
+            void _deck;
+            void _enabled;
             return { ok: true }; // AudioDeck has no key lock
         },
         setDeckPlay(deck: DjDeckId, playing: boolean): boolean {
-            return playDeck(deck, playing);
+            if (!playing) {
+                const audio = djAudioRef.current;
+                const player = deck === 'A' ? audio?.deckA.deck : audio?.deckB.deck;
+                player?.pause();
+                if (deck === 'A') setDeckAPlaying(false);
+                else setDeckBPlaying(false);
+                return true;
+            }
+            return playDeck(deck, false);
         },
         setCrossfader(value: number): void {
             setFaderPosition(value);
@@ -2929,6 +2940,16 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             stopDjDecks();
         },
     };
+
+    // Subscribe to the hybrid engine when it is passed in, so the port stays
+    // live even though snapshots are polled via getSnapshot.
+    useEffect(() => {
+        if (!hybridEngine) return;
+        const unsub = hybridEngine.subscribe(() => {
+            // Hybrid engine drives its own state; the port is polled via getSnapshot.
+        });
+        return () => unsub();
+    }, [hybridEngine]);
 
     React.useImperativeHandle(actionsRef, (): DjLocalActions => ({
         view() {
@@ -2951,7 +2972,10 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             return prepared.ready && prepared.preparedCue !== null;
         },
         cancelRemote() { cancelTransition('IDE transition cancelled: pairing revoked.', 'revoked'); },
-        isAudioUnlocked, play: (deck, _allowUnlock) => enginePortRef.current!.setDeckPlay(deck, true), stop: stopDjDecks,
+        isAudioUnlocked, play: (deck, allowUnlock) => {
+            void allowUnlock;
+            return enginePortRef.current!.setDeckPlay(deck, true);
+        }, stop: stopDjDecks,
         perform(intent) {
             if (!isAudioUnlocked()) return false;
             return enginePortRef.current!.scheduleHybridTransition({
@@ -3266,8 +3290,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         <span><ListMusic aria-hidden="true" />{browseCount} tracks</span>
                     </div>
                 </header>
-                <DjHybridMasterHud master={enginePortRef.current.getSnapshot()} />
-                <DjFohEarsHud active={active} />
+                <DjHybridMasterHud master={enginePortRef.current!.getSnapshot()} />
+                <DjFohEarsHud read={fohEars} active={active} />
 
                 <nav className="dj-surface-switch" aria-label="DJ working surface">
                     {(['A', 'mix', 'B'] as const).map(panel => <button type="button" key={panel}
@@ -3348,9 +3372,10 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         onPadPress={(i) => handlePadPress('A', i)}
                         jump={beatJump('A')}
                         onPadRelease={(i) => handlePadRelease('A', i)}
-                    />
-                    <DjKeyLockBadge deck="A" snapshot={enginePortRef.current.getSnapshot().deckA} />
-                    <DjStemStrip deck="A" snapshot={enginePortRef.current.getSnapshot().deckA} recordingActive={recordingActive} />
+                    >
+                    <DjKeyLockBadge deck="A" snapshot={enginePortRef.current!.getSnapshot().deckA} />
+                    <DjStemStrip deck="A" snapshot={enginePortRef.current!.getSnapshot().deckA} recordingActive={recordingActive} />
+                </DeckPanel>
 
                     <MixerPanel
                         channels={<div className="dj-channel-pair" aria-label="Deck channel strips">
@@ -3634,10 +3659,11 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         onPadPress={(i) => handlePadPress('B', i)}
                         jump={beatJump('B')}
                         onPadRelease={(i) => handlePadRelease('B', i)}
-                    />
-                    <DjKeyLockBadge deck="B" snapshot={enginePortRef.current.getSnapshot().deckB} />
-                    <DjStemStrip deck="B" snapshot={enginePortRef.current.getSnapshot().deckB} recordingActive={recordingActive} />
-                </div>
+                    >
+                    <DjKeyLockBadge deck="B" snapshot={enginePortRef.current!.getSnapshot().deckB} />
+                    <DjStemStrip deck="B" snapshot={enginePortRef.current!.getSnapshot().deckB} recordingActive={recordingActive} />
+                </DeckPanel>
+            </div>
 
                 <section
                     aria-label="DJ audio sources"
@@ -3703,7 +3729,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         <a href={demoTracks[0].sourcePage} target="_blank" rel="noreferrer" className="text-xs text-slate-300 underline">Source &amp; license</a>
                     </div>
                     <DJDownloadCatalog selectedId={nextDownloadCreditId} onSelect={setNextDownloadCreditId} disabled={mediaBusy} />
-                    <DjCrateBrowserPanel crate={null} decks={{ A: enginePortRef.current!.getSnapshot().deckA, B: enginePortRef.current!.getSnapshot().deckB }} recordingActive={recordingActive} />
+                    <DjCrateBrowserPanel crate={crate ?? null} decks={{ A: enginePortRef.current!.getSnapshot().deckA, B: enginePortRef.current!.getSnapshot().deckB }} recordingActive={recordingActive} />
                 </section>
 
                 <DJSetDraftPanel proposal={djSetProposal} active={active} mediaBusy={mediaBusy}
@@ -3863,6 +3889,7 @@ function DeckPanel({
     onPadPress,
     onPadRelease,
     jump,
+    children,
 }: {
     deckId: DeckId;
     panelId: string;
@@ -3906,6 +3933,7 @@ function DeckPanel({
     onPadPress: (i: number) => void;
     onPadRelease: (i: number) => void;
     jump: BeatJump;
+    children?: React.ReactNode;
 }) {
     const tempoPercent = Math.round((speed - 1) * 100);
     const tempoKnob = clamp((speed - 0.5) / 1.5, 0, 1);
@@ -4185,6 +4213,7 @@ function DeckPanel({
                     </select>
                 </div>}
             </div>
+        {children}
         </div>
     );
 }

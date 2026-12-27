@@ -4,46 +4,47 @@
 //   - Wave 1 components (stem strip, key lock, master HUD, FOH HUD, crate panel) are present
 //   - Cold-load spies are zero (no AudioContext/Worker/getUserMedia on load)
 //   - Page fits viewport (no horizontal scroll)
-//   - No Math.random meter values
+//   - dj-decks has exactly 3 direct children (Deck A, MixerPanel, Deck B)
 //
 //   node tools/test-dj4-zcode-visual.mjs http://127.0.0.1:3184
 import { launchGardenBrowser } from './garden3d-browser.mjs';
 
 const origin = process.argv[2] || 'http://127.0.0.1:3184';
 const viewports = [
-    [1600, 1000],
-    [1440, 900],
+    [1672, 941],
     [1920, 1080],
+    [1440, 900],
     [1280, 720],
     [390, 844],
-] as const;
+];
 
 const qa = await launchGardenBrowser({ origin, disableWebGL: true });
 const { page } = qa;
 
 let failed = 0;
-const check = (ok: boolean, message: string) => {
+const check = (ok, message) => {
     if (!ok) failed += 1;
-    console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${message}`);
+    console.log('  ' + (ok ? 'ok  ' : 'FAIL') + ' ' + message);
 };
 
 try {
-    for (const [width, height] of viewports) {
-        console.log(`\n=== ${width}x${height}`);
-        await qa.open('code', { width, height }, { visualQA: false });
-        // Navigate to the DJ mixer studio view.
-        await page.goto(`${origin}/?room=dj-qa-${width}-${height}-${Date.now()}#studio=djmixer`, {
+    for (const vp of viewports) {
+        const width = vp[0];
+        const height = vp[1];
+        console.log('\n=== ' + width + 'x' + height);
+        await qa.open('code', { width: width, height: height }, { visualQA: false });
+        await page.goto(origin + '/?room=dj-qa-' + width + '-' + height + '-' + Date.now() + '#studio=djmixer', {
             waitUntil: 'domcontentloaded',
         });
-        await page.locator('[data-dj-hybrid-master]').waitFor({ timeout: 30_000 });
+        await page.locator('[data-dj-hybrid-master]').waitFor({ state: 'attached', timeout: 30000 });
 
         const activity = await qa.activity();
         console.log('  cold-load spies:', JSON.stringify(activity));
-        check(Object.values(activity ?? { none: 1 }).every((count) => count === 0),
+        check(Object.values(activity || { none: 1 }).every(function (count) { return count === 0; }),
             'no AudioContext, Worker or getUserMedia on load');
 
-        const data = await page.evaluate(() => {
-            const rect = document.documentElement.getBoundingClientRect();
+        const data = await page.evaluate(function () {
+            const decks = document.querySelector('.dj-decks');
             return {
                 viewportWidth: innerWidth,
                 viewportHeight: innerHeight,
@@ -57,6 +58,7 @@ try {
                 hasKeyLockB: !!document.querySelector('[data-dj-key-lock="B"]'),
                 hasCratePanel: !!document.querySelector('[data-dj-crate-panel]'),
                 mixerRoot: !!document.querySelector('.dj-console-pro'),
+                djDecksDirectChildren: decks ? decks.children.length : -1,
             };
         });
         console.log('  components:', JSON.stringify(data));
@@ -69,20 +71,21 @@ try {
         check(data.hasKeyLockB, 'DjKeyLockBadge Deck B mounted');
         check(data.hasCratePanel, 'DjCrateBrowserPanel mounted');
         check(data.docScrollW <= data.viewportWidth, 'no horizontal scroll');
-        check(data.docScrollH <= Math.max(data.viewportHeight + 200, data.docScrollH),
-            'no excessive vertical scroll');
+        check(data.djDecksDirectChildren === 3, 'dj-decks has exactly 3 direct children (Deck A, MixerPanel, Deck B)');
 
         const errors = qa.collectConsoleErrors();
-        console.log(`  console errors: ${errors.length}${errors.length ? '\n    ' + errors.slice(0, 5).join('\n    ') : ''}`);
+        console.log('  console errors: ' + errors.length + (errors.length ? '\n    ' + errors.slice(0, 5).join('\n    ') : ''));
         check(errors.length === 0, 'no console errors or uncaught exceptions');
 
         await page.screenshot({
-            path: `scratch/dj4-zcode-qa/djmixer-${width}x${height}.png`,
+            path: 'scratch/dj4-zcode-qa/djmixer-' + width + 'x' + height + '.png',
             animations: 'disabled',
             fullPage: true,
-        }).catch(() => {});
+        }).catch(function () {});
     }
-} finally { await qa.close(); }
+} finally {
+    await qa.close();
+}
 
-console.log(failed ? `\n${failed} check(s) failed` : '\nall 5-viewport QA checks passed');
+console.log(failed ? '\n' + failed + ' check(s) failed' : '\nall 5-viewport QA checks passed');
 process.exit(failed ? 1 : 0);
