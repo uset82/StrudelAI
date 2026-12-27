@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "strudel-studio-hosted": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "tools/studio-hosted/mcp-server.mjs",
+        "--base-url",
+        "http://127.0.0.1:3172"
+      ]
+    }
+  }
+}

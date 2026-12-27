@@ -1,0 +1,9 @@
+{
+  "idempotencyKey": "deck-transition-1",
+  "deck": "A",
+  "action": "transition",
+  "bars": 8,
+  "style": "eq_bass_swap",
+  "targetBar": 12,
+  "label": "Parity transition"
+}

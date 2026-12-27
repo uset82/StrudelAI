@@ -1100,6 +1100,13 @@ test('championship-v1 tasks, Strudel sources and sealed R2 envelope: valid sourc
 
     // Wrong key and tampering both fail authentication; a tampered public digest fails closed.
     const key = champAny.loadServerKey().key;
+    // Key selection: env override is honoured (base64 32 bytes), weak keys are refused, and a
+    // missing key file fails closed with a clear message.
+    const envLoaded = champAny.loadServerKey({ env: { AETHER_CHAMPIONSHIP_R2_KEY: key.toString('base64') } });
+    assert.equal(envLoaded.source, 'env:AETHER_CHAMPIONSHIP_R2_KEY');
+    assert.equal(envLoaded.key.equals(key), true);
+    assert.throws(() => champAny.loadServerKey({ env: { AETHER_CHAMPIONSHIP_R2_KEY: 'short-key' } }), /base64 32-byte key/);
+    assert.throws(() => champAny.loadServerKey({ env: {}, keyFile: join(REPO_ROOT, 'bench', 'live-dj', 'no-such-r2-key.json') }), /No server-held R2 key/);
     assert.throws(() => champAny.decryptEnvelope(opened.envelope, Buffer.alloc(32, 7)), /failed authentication/);
     const tampered = JSON.parse(JSON.stringify(opened.envelope));
     const rawCipher = Buffer.from(tampered.ciphertext, 'base64');

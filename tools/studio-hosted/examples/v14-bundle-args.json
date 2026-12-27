@@ -1,0 +1,10 @@
+{
+  "idempotencyKey": "bundle-1",
+  "targetBar": 13,
+  "label": "Drop bundle",
+  "deckOps": [{ "deck": "B", "action": "load", "value": "trk_89ad371dbc743c05" }],
+  "stemOps": [{ "deck": "B", "stem": "vocals", "action": "solo" }],
+  "transition": { "from": "B", "bars": 4, "style": "hard_cut" },
+  "codeEdits": [{ "trackId": "melody", "source": "note(\"d4 f4 a4 d5\").s(\"sine\").gain(0.32)" }],
+  "mixerOps": [{ "trackId": "master", "control": "volume", "value": 0.9 }]
+}

@@ -1,0 +1,43 @@
+{
+  "contractVersion": "1.4",
+  "note": "Copy-paste arguments for the seven v1.4 MCP tools. Pair first with hosted_pair_redeem (owner code) or hosted_pair_request + browser approval. Arguments here are validated against the server zod schemas by test_dj4_deepseek_w2.ts (CH2.08) and against contract.mjs by v14-examples.test.mjs. No secrets or pairing codes belong in this file.",
+  "tools": {
+    "hosted_studio_hud": {
+      "scopes": ["read"],
+      "arguments": { "intendedMoveNote": "build the drop", "postponedReason": "wait for the bar", "beatPhase": 0.25 }
+    },
+    "hosted_crate_browse": {
+      "scopes": ["read"],
+      "arguments": { "limit": 2 }
+    },
+    "hosted_cue_preview": {
+      "scopes": ["read"],
+      "arguments": { "deck": "A", "trackId": "trk_fd53f75d4739174d", "action": "play", "positionSec": 0.5, "durationMs": 1200, "stem": "vocals", "gain": 0.7 }
+    },
+    "hosted_deck_perform": {
+      "scopes": ["control"],
+      "arguments": { "idempotencyKey": "deck-transition-1", "deck": "A", "action": "transition", "bars": 8, "style": "eq_bass_swap", "targetBar": 12, "label": "Parity transition" }
+    },
+    "hosted_bundle_schedule": {
+      "scopes": ["control"],
+      "arguments": {
+        "idempotencyKey": "bundle-1",
+        "targetBar": 13,
+        "label": "Drop bundle",
+        "deckOps": [{ "deck": "B", "action": "load", "value": "trk_89ad371dbc743c05" }],
+        "stemOps": [{ "deck": "B", "stem": "vocals", "action": "solo" }],
+        "transition": { "from": "B", "bars": 4, "style": "hard_cut" },
+        "codeEdits": [{ "trackId": "melody", "source": "note(\"d4 f4 a4 d5\").s(\"sine\").gain(0.32)" }],
+        "mixerOps": [{ "trackId": "master", "control": "volume", "value": 0.9 }]
+      }
+    },
+    "hosted_cue_replace": {
+      "scopes": ["perform"],
+      "arguments": { "requestId": "cue-live", "idempotencyKey": "replace-1", "targetBar": 6, "label": "Replacement drop", "source": "s(\"bd*4, ~ cp ~ cp\")", "beatPhase": 0.94 }
+    },
+    "hosted_cue_cancel": {
+      "scopes": ["perform"],
+      "arguments": { "requestId": "cue-cancel-me", "idempotencyKey": "cancel-1", "beatPhase": 0.94 }
+    }
+  }
+}
