@@ -1,0 +1,725 @@
+{
+  "schemaVersion": 1,
+  "crateId": "season1-cc0",
+  "analysisVersion": "dj4-2026.12-v1",
+  "result": "passed",
+  "stemEngine": "synthetic-crossover-fallback-v1",
+  "tracks": [
+    {
+      "engine": "synthetic-crossover-fallback-v1",
+      "ok": true,
+      "checks": {
+        "downbeat_alignment": true,
+        "phase_sum": true,
+        "lufs_balance": true,
+        "cross_stem_leakage": true,
+        "residual_preservation": true
+      },
+      "thresholds": {
+        "maxAlignmentMs": 2.0,
+        "residualRmsDbMax": -55.0,
+        "sumCorrelationMin": 0.9995,
+        "loudnessDeltaMaxLu": 0.5,
+        "minStemLufs": -48.0,
+        "maxPairwiseCorrelation": 0.8,
+        "maxAbsBandShareForDrumsHighMin": 0.0,
+        "retainedEnergyMinPct": 99.9
+      },
+      "metrics": {
+        "downbeatMs": 0.0,
+        "alignmentLagMs": {
+          "drums": 0.0,
+          "bass": 0.0,
+          "vocals": 0.0,
+          "other": 0.0
+        },
+        "maxAbsAlignmentMs": 0.0,
+        "residualRmsDb": -240.0,
+        "sumCorrelation": 1.0,
+        "retainedEnergyPct": 100.0,
+        "loudnessLufs": {
+          "source": -17.505,
+          "sum": -17.505,
+          "drums": -29.464,
+          "bass": -22.525,
+          "vocals": -25.302,
+          "other": -27.228
+        },
+        "loudnessDeltaLu": 0.0,
+        "stemPeaksDbfs": {
+          "drums": -12.846,
+          "bass": -5.156,
+          "vocals": -16.163,
+          "other": -11.252
+        },
+        "pairwiseCorrelation": {
+          "drums:bass": 0.0827,
+          "drums:vocals": 0.417,
+          "drums:other": 0.4925,
+          "bass:vocals": 0.0056,
+          "bass:other": 0.518,
+          "vocals:other": 0.5152
+        },
+        "maxAbsPairwiseCorrelation": 0.518,
+        "bandEnergyShare": {
+          "drums": {
+            "low": 0.0426,
+            "mid": 0.8327,
+            "high": 0.1247
+          },
+          "bass": {
+            "low": 0.9949,
+            "mid": 0.0051,
+            "high": 0.0
+          },
+          "vocals": {
+            "low": 0.0002,
+            "mid": 0.9997,
+            "high": 0.0001
+          },
+          "other": {
+            "low": 0.3384,
+            "mid": 0.6599,
+            "high": 0.0017
+          }
+        },
+        "silentStems": []
+      },
+      "stages": [
+        {
+          "stage": "synthesize",
+          "status": "passed"
+        },
+        {
+          "stage": "synthesize-cc0",
+          "status": "passed",
+          "detail": "deterministic CC0 synthesis; ground-truth stems discarded before separation"
+        },
+        {
+          "stage": "tempo-downbeat",
+          "status": "passed",
+          "detail": {
+            "bpm": 122.0,
+            "tempoCandidates": [
+              61.52,
+              123.05
+            ],
+            "tempoResolution": "declared-bpm-match",
+            "downbeatMs": 0.0,
+            "downbeatMethod": "onset-lowband-phase",
+            "downbeatVerified": true,
+            "downbeatConfidence": 1.751
+          }
+        },
+        {
+          "stage": "key",
+          "status": "passed",
+          "detail": {
+            "key": {
+              "root": "A",
+              "mode": "minor",
+              "camelot": "8A"
+            },
+            "method": "manual-override",
+            "detected": {
+              "root": "A",
+              "mode": "minor",
+              "camelot": "8A",
+              "correlation": 0.889
+            }
+          }
+        },
+        {
+          "stage": "loudness",
+          "status": "passed",
+          "detail": {
+            "lufs": -17.505,
+            "source": "ebu-r128"
+          }
+        },
+        {
+          "stage": "separate",
+          "status": "passed",
+          "detail": {
+            "engine": "synthetic-crossover-fallback-v1",
+            "method": "stft-frequency-crossover",
+            "deterministic": true
+          }
+        },
+        {
+          "stage": "validate-stems",
+          "status": "passed"
+        }
+      ],
+      "title": "Aurora Drive",
+      "durationMs": 8418.844,
+      "analysis": {
+        "bpm": 122.0,
+        "bpmMethod": "declared-bpm-match",
+        "tempoCandidates": [
+          61.52,
+          123.05
+        ],
+        "downbeatMs": 0.0,
+        "downbeatMethod": "onset-lowband-phase",
+        "downbeatVerified": true,
+        "downbeatConfidence": 1.751,
+        "key": {
+          "root": "A",
+          "mode": "minor",
+          "camelot": "8A"
+        },
+        "keyMethod": "manual-override",
+        "keyDetected": {
+          "root": "A",
+          "mode": "minor",
+          "camelot": "8A",
+          "correlation": 0.889
+        },
+        "loudnessLufs": -17.505
+      },
+      "trackId": "trk_fd53f75d4739174d"
+    },
+    {
+      "engine": "synthetic-crossover-fallback-v1",
+      "ok": true,
+      "checks": {
+        "downbeat_alignment": true,
+        "phase_sum": true,
+        "lufs_balance": true,
+        "cross_stem_leakage": true,
+        "residual_preservation": true
+      },
+      "thresholds": {
+        "maxAlignmentMs": 2.0,
+        "residualRmsDbMax": -55.0,
+        "sumCorrelationMin": 0.9995,
+        "loudnessDeltaMaxLu": 0.5,
+        "minStemLufs": -48.0,
+        "maxPairwiseCorrelation": 0.8,
+        "maxAbsBandShareForDrumsHighMin": 0.0,
+        "retainedEnergyMinPct": 99.9
+      },
+      "metrics": {
+        "downbeatMs": 0.0,
+        "alignmentLagMs": {
+          "drums": 0.0,
+          "bass": 0.0,
+          "vocals": 0.0,
+          "other": 0.0
+        },
+        "maxAbsAlignmentMs": 0.0,
+        "residualRmsDb": -240.0,
+        "sumCorrelation": 1.0,
+        "retainedEnergyPct": 100.0,
+        "loudnessLufs": {
+          "source": -17.826,
+          "sum": -17.826,
+          "drums": -30.512,
+          "bass": -22.384,
+          "vocals": -26.139,
+          "other": -27.544
+        },
+        "loudnessDeltaLu": 0.0,
+        "stemPeaksDbfs": {
+          "drums": -13.636,
+          "bass": -4.478,
+          "vocals": -16.193,
+          "other": -11.167
+        },
+        "pairwiseCorrelation": {
+          "drums:bass": 0.0914,
+          "drums:vocals": 0.3735,
+          "drums:other": 0.4993,
+          "bass:vocals": 0.0062,
+          "bass:other": 0.5299,
+          "vocals:other": 0.5054
+        },
+        "maxAbsPairwiseCorrelation": 0.5299,
+        "bandEnergyShare": {
+          "drums": {
+            "low": 0.0506,
+            "mid": 0.7972,
+            "high": 0.1522
+          },
+          "bass": {
+            "low": 0.9959,
+            "mid": 0.0041,
+            "high": 0.0
+          },
+          "vocals": {
+            "low": 0.0002,
+            "mid": 0.9998,
+            "high": 0.0001
+          },
+          "other": {
+            "low": 0.3617,
+            "mid": 0.6369,
+            "high": 0.0015
+          }
+        },
+        "silentStems": []
+      },
+      "stages": [
+        {
+          "stage": "synthesize",
+          "status": "passed"
+        },
+        {
+          "stage": "synthesize-cc0",
+          "status": "passed",
+          "detail": "deterministic CC0 synthesis; ground-truth stems discarded before separation"
+        },
+        {
+          "stage": "tempo-downbeat",
+          "status": "passed",
+          "detail": {
+            "bpm": 126.0,
+            "tempoCandidates": [
+              61.52,
+              123.05
+            ],
+            "tempoResolution": "declared-bpm-match",
+            "downbeatMs": 0.0,
+            "downbeatMethod": "onset-lowband-phase",
+            "downbeatVerified": true,
+            "downbeatConfidence": 1.711
+          }
+        },
+        {
+          "stage": "key",
+          "status": "passed",
+          "detail": {
+            "key": {
+              "root": "D",
+              "mode": "minor",
+              "camelot": "7A"
+            },
+            "method": "manual-override",
+            "detected": {
+              "root": "F",
+              "mode": "major",
+              "camelot": "7B",
+              "correlation": 0.914
+            }
+          }
+        },
+        {
+          "stage": "loudness",
+          "status": "passed",
+          "detail": {
+            "lufs": -17.826,
+            "source": "ebu-r128"
+          }
+        },
+        {
+          "stage": "separate",
+          "status": "passed",
+          "detail": {
+            "engine": "synthetic-crossover-fallback-v1",
+            "method": "stft-frequency-crossover",
+            "deterministic": true
+          }
+        },
+        {
+          "stage": "validate-stems",
+          "status": "passed"
+        }
+      ],
+      "title": "Basalt Pulse",
+      "durationMs": 8169.048,
+      "analysis": {
+        "bpm": 126.0,
+        "bpmMethod": "declared-bpm-match",
+        "tempoCandidates": [
+          61.52,
+          123.05
+        ],
+        "downbeatMs": 0.0,
+        "downbeatMethod": "onset-lowband-phase",
+        "downbeatVerified": true,
+        "downbeatConfidence": 1.711,
+        "key": {
+          "root": "D",
+          "mode": "minor",
+          "camelot": "7A"
+        },
+        "keyMethod": "manual-override",
+        "keyDetected": {
+          "root": "F",
+          "mode": "major",
+          "camelot": "7B",
+          "correlation": 0.914
+        },
+        "loudnessLufs": -17.826
+      },
+      "trackId": "trk_89ad371dbc743c05"
+    },
+    {
+      "engine": "synthetic-crossover-fallback-v1",
+      "ok": true,
+      "checks": {
+        "downbeat_alignment": true,
+        "phase_sum": true,
+        "lufs_balance": true,
+        "cross_stem_leakage": true,
+        "residual_preservation": true
+      },
+      "thresholds": {
+        "maxAlignmentMs": 2.0,
+        "residualRmsDbMax": -55.0,
+        "sumCorrelationMin": 0.9995,
+        "loudnessDeltaMaxLu": 0.5,
+        "minStemLufs": -48.0,
+        "maxPairwiseCorrelation": 0.8,
+        "maxAbsBandShareForDrumsHighMin": 0.0,
+        "retainedEnergyMinPct": 99.9
+      },
+      "metrics": {
+        "downbeatMs": 0.0,
+        "alignmentLagMs": {
+          "drums": 0.0,
+          "bass": 0.0,
+          "vocals": 0.0,
+          "other": 0.0
+        },
+        "maxAbsAlignmentMs": 0.0,
+        "residualRmsDb": -240.0,
+        "sumCorrelation": 1.0,
+        "retainedEnergyPct": 100.0,
+        "loudnessLufs": {
+          "source": -17.037,
+          "sum": -17.037,
+          "drums": -29.633,
+          "bass": -21.699,
+          "vocals": -24.987,
+          "other": -26.152
+        },
+        "loudnessDeltaLu": 0.0,
+        "stemPeaksDbfs": {
+          "drums": -11.871,
+          "bass": -3.893,
+          "vocals": -15.512,
+          "other": -10.341
+        },
+        "pairwiseCorrelation": {
+          "drums:bass": 0.0824,
+          "drums:vocals": 0.3522,
+          "drums:other": 0.4967,
+          "bass:vocals": 0.0064,
+          "bass:other": 0.4658,
+          "vocals:other": 0.5634
+        },
+        "maxAbsPairwiseCorrelation": 0.5634,
+        "bandEnergyShare": {
+          "drums": {
+            "low": 0.039,
+            "mid": 0.8426,
+            "high": 0.1184
+          },
+          "bass": {
+            "low": 0.9946,
+            "mid": 0.0054,
+            "high": 0.0
+          },
+          "vocals": {
+            "low": 0.0001,
+            "mid": 0.9998,
+            "high": 0.0001
+          },
+          "other": {
+            "low": 0.2673,
+            "mid": 0.7315,
+            "high": 0.0011
+          }
+        },
+        "silentStems": []
+      },
+      "stages": [
+        {
+          "stage": "synthesize",
+          "status": "passed"
+        },
+        {
+          "stage": "synthesize-cc0",
+          "status": "passed",
+          "detail": "deterministic CC0 synthesis; ground-truth stems discarded before separation"
+        },
+        {
+          "stage": "tempo-downbeat",
+          "status": "passed",
+          "detail": {
+            "bpm": 120.0,
+            "tempoCandidates": [
+              58.73,
+              117.45,
+              234.91
+            ],
+            "tempoResolution": "declared-bpm-match",
+            "downbeatMs": 0.0,
+            "downbeatMethod": "onset-lowband-phase",
+            "downbeatVerified": true,
+            "downbeatConfidence": 1.663
+          }
+        },
+        {
+          "stage": "key",
+          "status": "passed",
+          "detail": {
+            "key": {
+              "root": "C",
+              "mode": "major",
+              "camelot": "8B"
+            },
+            "method": "manual-override",
+            "detected": {
+              "root": "C",
+              "mode": "major",
+              "camelot": "8B",
+              "correlation": 0.922
+            }
+          }
+        },
+        {
+          "stage": "loudness",
+          "status": "passed",
+          "detail": {
+            "lufs": -17.037,
+            "source": "ebu-r128"
+          }
+        },
+        {
+          "stage": "separate",
+          "status": "passed",
+          "detail": {
+            "engine": "synthetic-crossover-fallback-v1",
+            "method": "stft-frequency-crossover",
+            "deterministic": true
+          }
+        },
+        {
+          "stage": "validate-stems",
+          "status": "passed"
+        }
+      ],
+      "title": "Golden Hour Loop",
+      "durationMs": 8550.0,
+      "analysis": {
+        "bpm": 120.0,
+        "bpmMethod": "declared-bpm-match",
+        "tempoCandidates": [
+          58.73,
+          117.45,
+          234.91
+        ],
+        "downbeatMs": 0.0,
+        "downbeatMethod": "onset-lowband-phase",
+        "downbeatVerified": true,
+        "downbeatConfidence": 1.663,
+        "key": {
+          "root": "C",
+          "mode": "major",
+          "camelot": "8B"
+        },
+        "keyMethod": "manual-override",
+        "keyDetected": {
+          "root": "C",
+          "mode": "major",
+          "camelot": "8B",
+          "correlation": 0.922
+        },
+        "loudnessLufs": -17.037
+      },
+      "trackId": "trk_354d440b3ea41dbe"
+    },
+    {
+      "engine": "synthetic-crossover-fallback-v1",
+      "ok": true,
+      "checks": {
+        "downbeat_alignment": true,
+        "phase_sum": true,
+        "lufs_balance": true,
+        "cross_stem_leakage": true,
+        "residual_preservation": true
+      },
+      "thresholds": {
+        "maxAlignmentMs": 2.0,
+        "residualRmsDbMax": -55.0,
+        "sumCorrelationMin": 0.9995,
+        "loudnessDeltaMaxLu": 0.5,
+        "minStemLufs": -48.0,
+        "maxPairwiseCorrelation": 0.8,
+        "maxAbsBandShareForDrumsHighMin": 0.0,
+        "retainedEnergyMinPct": 99.9
+      },
+      "metrics": {
+        "downbeatMs": 0.0,
+        "alignmentLagMs": {
+          "drums": 0.0,
+          "bass": 0.0,
+          "vocals": 0.0,
+          "other": 0.0
+        },
+        "maxAbsAlignmentMs": 0.0,
+        "residualRmsDb": -240.0,
+        "sumCorrelation": 1.0,
+        "retainedEnergyPct": 100.0,
+        "loudnessLufs": {
+          "source": -17.902,
+          "sum": -17.902,
+          "drums": -30.299,
+          "bass": -22.487,
+          "vocals": -26.267,
+          "other": -27.89
+        },
+        "loudnessDeltaLu": 0.0,
+        "stemPeaksDbfs": {
+          "drums": -13.0,
+          "bass": -4.582,
+          "vocals": -16.8,
+          "other": -11.845
+        },
+        "pairwiseCorrelation": {
+          "drums:bass": 0.0917,
+          "drums:vocals": 0.3881,
+          "drums:other": 0.4944,
+          "bass:vocals": 0.0063,
+          "bass:other": 0.5499,
+          "vocals:other": 0.4807
+        },
+        "maxAbsPairwiseCorrelation": 0.5499,
+        "bandEnergyShare": {
+          "drums": {
+            "low": 0.0506,
+            "mid": 0.7962,
+            "high": 0.1532
+          },
+          "bass": {
+            "low": 0.9948,
+            "mid": 0.0052,
+            "high": 0.0
+          },
+          "vocals": {
+            "low": 0.0002,
+            "mid": 0.9997,
+            "high": 0.0001
+          },
+          "other": {
+            "low": 0.3774,
+            "mid": 0.6209,
+            "high": 0.0017
+          }
+        },
+        "silentStems": []
+      },
+      "stages": [
+        {
+          "stage": "synthesize",
+          "status": "passed"
+        },
+        {
+          "stage": "synthesize-cc0",
+          "status": "passed",
+          "detail": "deterministic CC0 synthesis; ground-truth stems discarded before separation"
+        },
+        {
+          "stage": "tempo-downbeat",
+          "status": "passed",
+          "detail": {
+            "bpm": 128.0,
+            "tempoCandidates": [
+              64.6,
+              129.2
+            ],
+            "tempoResolution": "declared-bpm-match",
+            "downbeatMs": 0.0,
+            "downbeatMethod": "onset-lowband-phase",
+            "downbeatVerified": true,
+            "downbeatConfidence": 1.732
+          }
+        },
+        {
+          "stage": "key",
+          "status": "passed",
+          "detail": {
+            "key": {
+              "root": "F",
+              "mode": "minor",
+              "camelot": "4A"
+            },
+            "method": "manual-override",
+            "detected": {
+              "root": "G#",
+              "mode": "major",
+              "camelot": "4B",
+              "correlation": 0.87
+            }
+          }
+        },
+        {
+          "stage": "loudness",
+          "status": "passed",
+          "detail": {
+            "lufs": -17.902,
+            "source": "ebu-r128"
+          }
+        },
+        {
+          "stage": "separate",
+          "status": "passed",
+          "detail": {
+            "engine": "synthetic-crossover-fallback-v1",
+            "method": "stft-frequency-crossover",
+            "deterministic": true
+          }
+        },
+        {
+          "stage": "validate-stems",
+          "status": "passed"
+        }
+      ],
+      "title": "Tidal Ember",
+      "durationMs": 8050.0,
+      "analysis": {
+        "bpm": 128.0,
+        "bpmMethod": "declared-bpm-match",
+        "tempoCandidates": [
+          64.6,
+          129.2
+        ],
+        "downbeatMs": 0.0,
+        "downbeatMethod": "onset-lowband-phase",
+        "downbeatVerified": true,
+        "downbeatConfidence": 1.732,
+        "key": {
+          "root": "F",
+          "mode": "minor",
+          "camelot": "4A"
+        },
+        "keyMethod": "manual-override",
+        "keyDetected": {
+          "root": "G#",
+          "mode": "major",
+          "camelot": "4B",
+          "correlation": 0.87
+        },
+        "loudnessLufs": -17.902
+      },
+      "trackId": "trk_6387bd825f9c0231"
+    }
+  ],
+  "job": {
+    "id": "crate-season1-cc0",
+    "status": "completed",
+    "attempts": 1,
+    "stages": [
+      "decode",
+      "analyze",
+      "separate",
+      "validate",
+      "write"
+    ],
+    "errors": [],
+    "note": "Adapted from Spotiarr/Jarri-Spooty job diagnostics: each stage records passed/fallback and failure reasons."
+  }
+}

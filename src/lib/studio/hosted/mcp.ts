@@ -1,12 +1,15 @@
 import { STUDIO_TRACKS } from '../commands';
 import { DJ_MACRO_IDS } from '../djMacros';
 import {
+    composeHostedStudioHud,
     HOSTED_CUE_KINDS,
     HOSTED_LANES,
     HOSTED_MULTI_TRACK_MAX,
     HOSTED_MULTI_TRACK_MIN,
     HOSTED_RANGE_OFFSET_MAX,
     HOSTED_RANGE_TEXT_MAX,
+    HOSTED_STUDIO_HUD_VERSION,
+    hostedStudioHudArgsSchema,
     type HostedDiagnostic,
 } from '../hostedLanes';
 import { SOUND_TYPES } from '../soundFinder';
@@ -33,13 +36,21 @@ export const HOSTED_MCP_SERVER_INFO = Object.freeze({
     version: '0.3.0',
 });
 
+/**
+ * The additive hosted MCP tool surface version. v1.4 adds `hosted_studio_hud`; every earlier tool
+ * keeps its v1..v1.3 shape. `serverInfo.version` remains the server semver; this constant and
+ * `hosted_studio_hud.version` identify the tool-surface contract (docs/STUDIO_MCP_V1_4_SPEC.md).
+ */
+export const HOSTED_MCP_CONTRACT_VERSION = '1.4' as const;
+
 export const HOSTED_MCP_INSTRUCTIONS =
     'Pair first with hosted_pair_request (supports waitMs <= 25000 long-poll, no secret crosses chat) or hosted_pair_redeem; the client token never leaves the server. ' +
     'Use hosted_help for server capabilities, tools, scopes, pollAfterMs defaults and the Strudel you can write, and read studio://playbook before performing live. ' +
     'Never guess a sound name: hosted_sound_search finds them by name, type or mood, with their range and an example. Before you play a genre, read hosted_style_guide for it. ' +
     'Default mode is review-gated (setlists, pre-approved co-pilot slots via hosted_slot_fill, or reviewed drafts). ' +
     'Opt-in Performer mode (control scope with performerMinutes 5-60) requires the musician to explicitly toggle it on in the browser approval sheet; the musician can click Stop AI or press Esc at any time. ' +
-    'Use hosted_take_wait instead of tight polling loops, arm cues at least 2 phrases (16 bars) ahead, and keep the studio window visible.';
+    'Use hosted_take_wait instead of tight polling loops, arm cues at least 2 phrases (16 bars) ahead, and keep the studio window visible. ' +
+    'Use hosted_studio_hud for one compact HUD with meter-aware lead time (4/4 and 7/8) before choosing the next safe bar.';
 
 export interface HostedMcpResourceDefinition {
     uri: string;
@@ -1090,6 +1101,57 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
+    {
+        name: 'hosted_studio_hud',
+        title: 'One compact live HUD with meter-aware lead time',
+        description:
+            'Read one compact StudioHudV14 view of the live studio: protocolVersion 1.4, bar, beat, meter, BPM, nextSafeBar, meter-aware ' +
+            'leadTimeMs and leadTimeBars (4/4 and 7/8; 50 ms scheduling cutoff), hybrid decks A/B, codeTracks state, queuedMoves, ' +
+            'controller ownership, speaker-aware audioHealth and Ears v3 (4-band sub-bass + metadata). Additive fields: stems, ' +
+            'controllerHealth, level headroom, leadTimeCutoffMs and performerTelemetry. Optional intendedMoveNote / postponedReason / ' +
+            'intent record performer intent (telemetry only; they never schedule anything); beatPhase (0..1) refines lead time within ' +
+            'the reported beat. Read-only.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                intendedMoveNote: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 200,
+                    description: 'Performer telemetry: the move intended next. Echoed back; never schedules anything.',
+                },
+                postponedReason: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 200,
+                    description: 'Performer telemetry: why an intended move was postponed. Echoed back; never schedules anything.',
+                },
+                beatPhase: {
+                    type: 'number',
+                    minimum: 0,
+                    maximum: 1,
+                    description: 'Optional fraction 0..1 through the current beat. Without it, lead time is measured from the start of the reported beat (an upper bound).',
+                },
+                intent: {
+                    type: 'object',
+                    description: 'Optional performer intent note (dj4Contracts.PerformerIntentNote). Echoed back in performerTelemetry.intent; never schedules anything.',
+                    properties: {
+                        id: { type: 'string', minLength: 1, maxLength: 80 },
+                        intendedBar: { type: 'integer', minimum: 0, maximum: 4096 },
+                        beat: { type: 'number', minimum: 1, maximum: 16 },
+                        action: { type: 'string', minLength: 1, maxLength: 160 },
+                        status: { type: 'string', enum: ['executed', 'postponed', 'abandoned'] },
+                        reason: { type: 'string', maxLength: 240 },
+                        relatedRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                    },
+                    required: ['id', 'intendedBar', 'action', 'status'],
+                    additionalProperties: false,
+                },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
 ]);
 
 interface JsonRpcRequestObject {
@@ -1189,6 +1251,32 @@ function isJsonRpcMessageObject(candidate: unknown): candidate is JsonRpcRequest
         !Array.isArray(candidate) &&
         (candidate as { jsonrpc?: unknown }).jsonrpc === '2.0'
     );
+}
+
+/**
+ * `hosted_studio_hud` (MCP v1.4): parse the optional performer telemetry, read the project and the
+ * derived take status with the caller's existing read scope, then compose the pure HUD view.
+ * Read-only: it never schedules, mutates or acks anything.
+ */
+async function buildHostedStudioHud(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    rawArgs: unknown,
+    context?: HostedCallContext,
+): Promise<Record<string, unknown>> {
+    const parsed = hostedStudioHudArgsSchema.safeParse(rawArgs === undefined ? {} : rawArgs);
+    if (!parsed.success) {
+        const first = parsed.error.issues[0];
+        const where = first ? `${first.path.join('.') || '(arguments)'}: ${first.message}` : '(arguments)';
+        throw new HostedPairingError(
+            'invalid_input',
+            `hosted_studio_hud accepts only optional intendedMoveNote (<=200 chars), postponedReason (<=200 chars), beatPhase (0..1) and a PerformerIntentNote intent; ${where}.`,
+            400,
+        );
+    }
+    const project = await service.mcpGetProject(mcpSessionId, context);
+    const status = await service.mcpGetTakeStatus(mcpSessionId, context);
+    return composeHostedStudioHud(project, status, parsed.data, Date.now()) as unknown as Record<string, unknown>;
 }
 
 async function dispatchHostedMcpTool(
@@ -1293,8 +1381,18 @@ async function dispatchHostedMcpTool(
             return (await service.mcpStyleGuide(mcpSessionId, args as Record<string, unknown>, context)) as unknown as Record<string, unknown>;
         case 'hosted_rehearse':
             return await service.mcpRehearse(mcpSessionId, args, context);
-        case 'hosted_help':
-            return (await service.mcpHelp(mcpSessionId, context)) as unknown as Record<string, unknown>;
+        case 'hosted_help': {
+            const help = (await service.mcpHelp(mcpSessionId, context)) as unknown as Record<string, unknown>;
+            const tools = Array.isArray(help.tools) ? help.tools : [];
+            const hasHud = tools.some(
+                (entry) => typeof entry === 'object' && entry !== null && (entry as { name?: unknown }).name === 'hosted_studio_hud',
+            );
+            return hasHud
+                ? help
+                : { ...help, tools: [...tools, { name: 'hosted_studio_hud', scopes: ['read'], since: HOSTED_MCP_CONTRACT_VERSION }] };
+        }
+        case 'hosted_studio_hud':
+            return await buildHostedStudioHud(service, mcpSessionId, args, context);
         default:
             throw new HostedPairingError('unknown_tool', `Unknown tool: ${toolName}`, 400);
     }

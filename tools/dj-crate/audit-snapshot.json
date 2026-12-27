@@ -1,0 +1,146 @@
+{
+  "auditDate": "2026-12-27",
+  "method": "GitHub REST API (repos, releases/latest, tags), raw README/LICENSE, PyPI JSON API, Hugging Face API, fetched 2026-12-27 Europe/Oslo. Licences are engineering findings, not legal advice.",
+  "projects": [
+    {
+      "id": "demucs",
+      "repo": "facebookresearch/demucs",
+      "role": "4-stem source separation (htdemucs)",
+      "pinned": { "githubTag": "v4.0.1", "pypi": "4.1.0", "pypiUploaded": "2026-07-11" },
+      "lastPush": "2024-04-24",
+      "archived": true,
+      "codeLicense": "MIT",
+      "weightLicense": "README states Demucs is released under MIT; no separate model-weight licence file found; weights fetched at runtime",
+      "redistribution": "MIT code with notice; do not commit Meta weights; record fetched weight provenance",
+      "decision": "optional local offline Demucs engine + deterministic fallback"
+    },
+    {
+      "id": "spooty",
+      "repo": "4peace1/spooty",
+      "role": "self-hosted Spotify metadata to YouTube audio downloader",
+      "pinned": { "release": null, "tags": [] },
+      "lastPush": "2026-08-04",
+      "archived": false,
+      "codeLicense": "MIT",
+      "weightLicense": "n/a",
+      "redistribution": "code only; downloaded audio keeps source rights; README warns against piracy",
+      "decision": "reference only: metadata-vs-audio separation; no download flow"
+    },
+    {
+      "id": "jarri-spooty",
+      "repo": "TorMatzAndren/jarri-spooty",
+      "role": "deterministic media ingestion workspace (Spooty fork)",
+      "pinned": { "release": "v3.1.1", "releasePublished": "2026-06-21", "readmeVersion": "3.1.0" },
+      "lastPush": "2026-11-18",
+      "archived": false,
+      "codeLicense": "MIT",
+      "weightLicense": "n/a",
+      "redistribution": "code only; downloaded media retains source rights",
+      "decision": "adapt candidate provenance and operations snapshot ideas"
+    },
+    {
+      "id": "harmony",
+      "repo": "azimul-kabir/harmony",
+      "role": "self-hosted music acquisition and library manager",
+      "pinned": { "release": "v3.1.0", "releasePublished": "2026-10-04" },
+      "lastPush": "2026-10-12",
+      "archived": false,
+      "codeLicense": "MIT claimed in README badge; GitHub API detected no licence; LICENSE/LICENSE.md/LICENSE.txt on main returned 404",
+      "weightLicense": "n/a",
+      "redistribution": "code only; do not copy until a LICENSE file exists",
+      "decision": "adapt availability invariant (status available AND existing file; identity validation); no code copied"
+    },
+    {
+      "id": "spotiarr",
+      "repo": "mralexsaavedra/spotiarr",
+      "role": "self-hosted Spotify downloader with Jellyfin/Plex layout and BullMQ job queue",
+      "pinned": { "tag": "v0.1.7" },
+      "lastPush": "2026-09-02",
+      "archived": false,
+      "codeLicense": "MIT",
+      "weightLicense": "n/a",
+      "redistribution": "code only; downloaded media retains source rights",
+      "decision": "adapt durable job diagnostics; no download flow"
+    },
+    {
+      "id": "spotdl",
+      "repo": "spotDL/spotify-downloader",
+      "role": "Spotify metadata + YouTube audio downloader; save/query/download/sync/meta",
+      "pinned": { "release": "v4.6.0", "releasePublished": "2026-10-26" },
+      "lastPush": "2026-12-06",
+      "archived": false,
+      "codeLicense": "MIT",
+      "weightLicense": "n/a",
+      "redistribution": "code only; YouTube audio is not redistributable by us",
+      "decision": "adapt metadata-vs-audio separation and persisted manifest idea; frozen manifest is immutable, no sync substitution"
+    },
+    {
+      "id": "audiocraft",
+      "repo": "facebookresearch/audiocraft",
+      "role": "EnCodec + MusicGen audio/music generation",
+      "pinned": { "pypi": "1.3.0" },
+      "lastPush": "2026-03-03",
+      "archived": false,
+      "codeLicense": "MIT",
+      "weightLicense": "CC-BY-NC 4.0 (LICENSE_weights)",
+      "redistribution": "do not vendor weights; non-commercial limits",
+      "decision": "pre-show hook only; blocked in timed runs"
+    },
+    {
+      "id": "ace-step",
+      "repo": "ace-step/ACE-Step",
+      "role": "music generation foundation model",
+      "pinned": { "readmeModelVersion": "v1.5", "hfWeightsCard": "ACE-Music/Ace-Step1.5", "hfLicense": "mit", "hfLastModified": "2026-02-03" },
+      "lastPush": "2026-12-14",
+      "archived": false,
+      "codeLicense": "Apache-2.0",
+      "weightLicense": "HF card declares MIT and commercial-ready; standalone LICENSE file in weights repo reported missing in HF discussion",
+      "redistribution": "do not vendor weights; operator fetches; record card licence and revision",
+      "decision": "pre-show hook only; blocked in timed runs"
+    },
+    {
+      "id": "stable-audio-tools",
+      "repo": "Stability-AI/stable-audio-tools",
+      "role": "Stable Audio Open generation toolkit",
+      "pinned": { "pypi": "0.0.20", "hfWeights": ["stabilityai/stable-audio-open-1.0", "stabilityai/stable-audio-open-small"], "hfGated": "auto", "hfLicenseField": "other (Stability AI Community License)" },
+      "lastPush": "2026-12-22",
+      "archived": false,
+      "codeLicense": "MIT",
+      "weightLicense": "Stability AI Community License: free non-commercial; commercial under USD 1M annual revenue; Enterprise above",
+      "redistribution": "cannot redistribute weights; gated acceptance by operator; outputs subject to Stability terms",
+      "decision": "pre-show hook only; never auto-download/accept; blocked in timed runs"
+    },
+    {
+      "id": "yue",
+      "repo": "multimodal-art-projection/YuE",
+      "role": "YuE2 music generation with symbolic planning, covers, editing",
+      "pinned": { "release": "yue2-v0.1.6", "releasePublished": "2026-09-09", "v1WeightsHf": "m-a-p/YuE-s1-7B-anneal-en-cot", "v1WeightsLicense": "apache-2.0" },
+      "lastPush": "2026-11-01",
+      "archived": false,
+      "codeLicense": "Apache-2.0",
+      "weightLicense": "YuE2 weights: CC BY-NC 4.0 with additional creator permission (non-commercial; commercial by contact); YuE-v1 weights Apache-2.0",
+      "redistribution": "do not redistribute YuE2 weights; record branch/model in provenance",
+      "decision": "pre-show hook only; default no commercial use; blocked in timed runs"
+    },
+    {
+      "id": "rea",
+      "repo": "morluto/rea",
+      "role": "MCP/CLI reverse-engineering evidence toolkit",
+      "pinned": { "release": "rea-agents-7.2.0", "releasePublished": "2026-12-17" },
+      "lastPush": "2026-12-27",
+      "archived": false,
+      "codeLicense": "MIT",
+      "weightLicense": "n/a (no model weights)",
+      "redistribution": "code only; third-party tools retain their own licences and are not provided by REA",
+      "decision": "adopt evidence discipline (digests, coverage, unknowns) as methodology; no runtime dependency"
+    }
+  ],
+  "strudelaiOwnedCrate": {
+    "path": "bench/live-dj/crates/season1-cc0/",
+    "source": "synthesized by tools/dj-crate/prepare-crate.py --demo",
+    "license": "CC0-1.0",
+    "thirdPartyAudio": false,
+    "modelWeightsBundled": false
+  }
+}
+

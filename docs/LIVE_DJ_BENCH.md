@@ -96,3 +96,56 @@ Each run writes `scorecard.json` and `scorecard.md` to `--out-dir` (default `scr
 - `passed`, `totalScore` (`0–100`), `breakdown` (`cueAccuracy`, `timing`, `keyAdherence`, `audioSafety`, `efficiency`)
 - `metrics` (`plannedCues`, `appliedOnBar`, `slips`, `expirations`, `maxLateMs`, `meanLateMs`, `lateQueriesTotal`, `inKeyRatio`, `peakDbfs`, `rmsDbfs`, `integratedLufs`, `dropouts`, `maxOffBeatMs`, `quietestPart`, `hiddenVerified`, `stopAiKeptPlaying`, `postRevokeBlocked`, `interventions`, `pairLatencyMs`)
 - `hardGateFailures: string[]`
+
+## Season-1 4-Stem Crate & MCP v1.4 (DJ4 Wave 1)
+
+### Verified CC0 crate
+
+`bench/live-dj/crates/season1-cc0/` is an offline, permissioned crate compiled by
+`tools/dj-crate/prepare-crate.py --demo`:
+
+- 4 deterministically synthesized CC0-1.0 loops (Aurora Drive 122 BPM / A minor 8A, Basalt Pulse
+  126 BPM / D minor 7A, Golden Hour Loop 120 BPM / C major 8B, Tidal Ember 128 BPM / F minor 4A).
+- Stereo 44.1 kHz 16-bit PCM source + downbeat-aligned 4 stems (`drums`, `bass`, `vocals`, `other`)
+  per track; stems are extracted from the summed source by Demucs `htdemucs` when installed locally,
+  otherwise by the deterministic STFT frequency-crossover fallback
+  (`synthetic-crossover-fallback-v1`, explicitly tagged).
+- `crate.json` conforms to the frozen `CrateManifestV1` contract: `version: 1`, `crateId`,
+  `analysisVersion`, `frozenAtIso`, sealed `manifestSha256`, and per-track `CrateTrackEntry` fields
+  (`title`, `artist`, `license`, `sha256`, `durationSec`, `bpm`, `bpmVerified`, `downbeatSec`,
+  `musicalKey`, `camelotKey`, `integratedLufs`, `phraseBars`, `cuePointsSec`, `stems` with
+  `CrateStemAsset` sha256/assetRef/downbeatOffsetMs/lufs/peakDbfs/residualDriftDb), plus the richer
+  beatgrid/cue/key/provenance detail. No local OS paths or third-party assets are stored.
+- `validation-report.json` records per-track stem validation: downbeat alignment (0 ms lag), phase
+  sum (residual RMS ≈ −240 dBFS, correlation 1.0), cross-stem leakage (max pairwise correlation
+  0.52–0.56, bass > 99 % energy below 150 Hz), EBU R128 balance (0.0 LU delta; source LUFS matches
+  `ffmpeg ebur128` within 0.01 LU), and residual preservation (100 %). `--validate-only` re-checks
+  checksums, decodes, loudness and stems; corrupt/truncated media and modified checksums fail.
+- `frozen/season1-r1.json` is the immutable Round-1 playlist (`all-plus-first-reprise`, 5 entries,
+  repeated first track with its own `entryId`/`position`). `verify-round.ts` recomputes every
+  SHA-256 from disk and refuses missing/changed assets, edited manifests, reordered playlists or
+  `analysisVersion` drift — no background sync or substitution.
+- Pre-show synthesis hooks live in `tools/dj-crate/synth-crate-adapter.py` (AudioCraft, ACE-Step,
+  Stable Audio Tools, YuE) with code/weight licence metadata; they are refused during timed runs
+  (`--live` or `AETHER_LIVE_BENCH=1` → exit 4) and every imported/generated track is marked
+  `timedRunEligible: false`, so a ranked freeze refuses it.
+
+See `docs/design/dj-crate-open-source-audit.md` for the pinned upstream versions and licences.
+
+### `hosted_studio_hud` (MCP v1.4)
+
+The hosted MCP surface gains a 26th read-only tool, `hosted_studio_hud`, returning one compact
+`StudioHudV14` view (bar, beat, meter, BPM, `nextSafeBar`, meter-aware `leadTimeMs`/`leadTimeBars`
+for 4/4 and 7/8 with a 50 ms scheduling cutoff, hybrid decks A/B, `codeTracks`, `queuedMoves`,
+`controller`, speaker-aware `audioHealth` and Ears v3), plus additive `stems`, `controllerHealth`,
+level headroom and `performerTelemetry` (`intendedMoveNote`, `postponedReason`, full
+`PerformerIntentNote`). It is read-only and never schedules anything.
+
+```bash
+# generic CLI bridge (stdio MCP / HTTP MCP)
+node tools/studio-hosted/live-cli.mjs call --tool hosted_studio_hud --args "{\"intendedMoveNote\":\"bass swap next bar\"}"
+```
+
+Full contract (commands, argument limits, scopes, response fields, lead-time formulas and the
+planned DS-W2 deck/bundle/cue-preview commands): [`docs/STUDIO_MCP_V1_4_SPEC.md`](STUDIO_MCP_V1_4_SPEC.md).
+The seven `protocol-v1` and four `arena-v2` tasks and their rubrics above are unchanged.

@@ -1,0 +1,33 @@
+{
+  "tool": "tools/dj-crate/prepare-crate.py",
+  "toolVersion": "dj4-crate-1.0.0",
+  "analysisVersion": "dj4-2026.12-v1",
+  "components": {
+    "python": "3.13.2",
+    "numpy": "2.2.6",
+    "scipy": "1.16.3",
+    "soundfile": "0.13.1",
+    "librosa": "0.11.0"
+  },
+  "networkUsed": false,
+  "modelWeightsBundled": false,
+  "crateId": "season1-cc0",
+  "stemEngine": "synthetic-crossover-fallback-v1",
+  "stemEngineRequested": "auto",
+  "demucs": {
+    "installed": false,
+    "version": null,
+    "model": null,
+    "weightsLicenseNote": "Demucs code and README-stated weights licence MIT; no weights are bundled or downloaded by this script.",
+    "weightsFetchedAtRuntime": false
+  },
+  "licenseAudit": "docs/design/dj-crate-open-source-audit.md",
+  "crateLicense": {
+    "id": "CC0-1.0",
+    "name": "Creative Commons Zero 1.0 Universal",
+    "url": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  "trackCount": 4,
+  "reproducible": true,
+  "createdAt": "2026-12-27T13:51:59Z"
+}
