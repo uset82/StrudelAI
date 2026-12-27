@@ -872,6 +872,15 @@ test('HTTP MCP, stdio mcp-server.mjs and live-cli.mjs parity: same HUD, deck tra
         assert.equal(httpHud.bar, 5);
         assert.deepEqual(stdioHud, httpHud, 'stdio HUD must equal HTTP HUD');
         assert.deepEqual(cliHud, httpHud, 'CLI HUD must equal HTTP HUD');
+        // CH2.10 over the state view + lead time (CH2.01/CH2.02): bar 5, beat 3, phase .25 at
+        // 120 BPM in 4/4 leaves 1.75 quarters = 875 ms before bar 6; the cutoff is 50 ms. All
+        // three clients must compute the same lead time, not just return the same shape.
+        for (const [client, hud] of [['HTTP', httpHud], ['stdio', stdioHud], ['CLI', cliHud]] as const) {
+            assert.equal(hud.nextSafeBar, 6, `${client} HUD nextSafeBar`);
+            assert.equal(hud.leadTimeMs, 875, `${client} HUD leadTimeMs`);
+            assert.equal(hud.leadTimeBars, 0.4375, `${client} HUD leadTimeBars`);
+            assert.equal(hud.leadTimeCutoffMs, 50, `${client} HUD leadTimeCutoffMs`);
+        }
         // The CLI `hud` alias and `crate` alias work too.
         const cliHudAlias = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), '--port', String(cliPort), 'hud', '--beat-phase', '0.25', '--intended-move-note', 'parity']);
         assert.equal(cliHudAlias.code, 0, cliHudAlias.stdout + cliHudAlias.stderr);
@@ -974,27 +983,93 @@ test('HTTP MCP, stdio mcp-server.mjs and live-cli.mjs parity: same HUD, deck tra
         assert.equal(httpBundleCmd.type, 'perform');
         assert.deepEqual(httpBundleCmd.v14.codeEdits, bundleArgs.codeEdits);
 
-        // ── Cue preview + cue cancel aliases parity on the CLI ──
+        // ── Cue preview parity: deterministic isolated descriptor on HTTP, stdio and CLI ──
         const previewArgs = { deck: 'A', trackId: 'trk_fd53f75d4739174d', action: 'play', positionSec: 0.5, durationMs: 1200, stem: 'vocals', gain: 0.7 };
         const httpPreview = await callOk(http.client, 'hosted_cue_preview', previewArgs);
+        const stdioPreviewRaw = await stdio.callTool('hosted_cue_preview', previewArgs);
+        assert.equal(stdioPreviewRaw.isError, false, JSON.stringify(stdioPreviewRaw.structuredContent));
+        assert.deepEqual(stdioPreviewRaw.structuredContent, httpPreview, 'stdio preview must equal HTTP preview');
         const cliPreviewRun = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), '--port', String(cliPort), 'preview', '--deck', 'A', '--action', 'play', '--track-id', previewArgs.trackId, '--position-sec', '0.5', '--duration-ms', '1200', '--stem', 'vocals', '--gain', '0.7']);
         assert.equal(cliPreviewRun.code, 0, cliPreviewRun.stdout + cliPreviewRun.stderr);
         assert.deepEqual(JSON.parse(cliPreviewRun.stdout).result, httpPreview, 'CLI preview must equal HTTP preview');
 
-        // CLI cue-cancel: the queued cue is already visible in cliOwner's latest synced take status.
+        // ── Cue replace parity (CH2.10 / CH2.04): the same queued cue replaced via HTTP, stdio and CLI ──
+        const replaceArgs = { requestId: 'parity-cue-1', idempotencyKey: 'parity-replace', source: 's("bd*4, ~ cp ~ cp")' };
+        const httpReplace = await callOk(http.client, 'hosted_cue_replace', replaceArgs);
+        const stdioReplaceRaw = await stdio.callTool('hosted_cue_replace', replaceArgs);
+        assert.equal(stdioReplaceRaw.isError, false, JSON.stringify(stdioReplaceRaw.structuredContent));
+        const stdioReplace = stdioReplaceRaw.structuredContent;
+        const cliReplaceRun = await runNodeCli([
+            join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'),
+            '--port',
+            String(cliPort),
+            'cue-replace',
+            '--request-id',
+            'parity-cue-1',
+            '--idempotency-key',
+            'parity-replace',
+            '--source',
+            's("bd*4, ~ cp ~ cp")',
+        ]);
+        assert.equal(cliReplaceRun.code, 0, cliReplaceRun.stdout + cliReplaceRun.stderr);
+        const cliReplace = JSON.parse(cliReplaceRun.stdout).result;
+        assert.equal(httpReplace.replacedRequestId, 'parity-cue-1');
+        assert.equal(httpReplace.status, 'pending');
+        const cueReceiptShape = (receipt: any) => ({
+            requestId: receipt.requestId,
+            status: receipt.status,
+            targetBar: receipt.targetBar,
+            idempotencyKey: receipt.idempotencyKey,
+            leadTimeMs: receipt.leadTimeMs,
+        });
+        assert.deepEqual(cueReceiptShape(stdioReplace), cueReceiptShape(httpReplace));
+        assert.deepEqual(cueReceiptShape(cliReplace), cueReceiptShape(httpReplace));
+        assert.equal(stdioReplace.replacedRequestId, 'parity-cue-1');
+        assert.equal(cliReplace.replacedRequestId, 'parity-cue-1');
+        const httpReplaceCmd = (await deliver(httpOwner)).find((cmd: any) => cmd.requestId === 'parity-replace')?.command;
+        const stdioReplaceCmd = (await deliver(stdioOwner)).find((cmd: any) => cmd.requestId === 'parity-replace')?.command;
+        const cliReplaceCmd = (await deliver(cliOwner)).find((cmd: any) => cmd.requestId === 'parity-replace')?.command;
+        assert.ok(httpReplaceCmd && stdioReplaceCmd && cliReplaceCmd, 'all three clients must deliver the replace command');
+        assert.deepEqual(stdioReplaceCmd, httpReplaceCmd, 'stdio replace command must equal HTTP');
+        assert.deepEqual(cliReplaceCmd, httpReplaceCmd, 'CLI replace command must equal HTTP');
+        assert.equal(httpReplaceCmd.type, 'perform');
+        assert.equal(httpReplaceCmd.v14.kind, 'cue_control');
+        assert.equal(httpReplaceCmd.v14.action, 'replace');
+        assert.equal(httpReplaceCmd.v14.targetRequestId, 'parity-cue-1');
+        assert.equal(httpReplaceCmd.v14.source, 's("bd*4, ~ cp ~ cp")');
+        assert.equal(httpReplaceCmd.targetBar, httpReplace.targetBar);
+
+        // ── Cue cancel parity (CH2.10 / CH2.04): the same queued cue cancelled via HTTP, stdio and CLI ──
+        const cancelArgs = { requestId: 'parity-cue-2', idempotencyKey: 'parity-cancel-1' };
+        const httpCancel = await callOk(http.client, 'hosted_cue_cancel', cancelArgs);
+        const stdioCancelRaw = await stdio.callTool('hosted_cue_cancel', cancelArgs);
+        assert.equal(stdioCancelRaw.isError, false, JSON.stringify(stdioCancelRaw.structuredContent));
+        const stdioCancel = stdioCancelRaw.structuredContent;
         const cliCancelRun = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), '--port', String(cliPort), 'cue-cancel', '--request-id', 'parity-cue-2', '--idempotency-key', 'parity-cancel-1']);
         assert.equal(cliCancelRun.code, 0, cliCancelRun.stdout + cliCancelRun.stderr);
         const cliCancel = JSON.parse(cliCancelRun.stdout).result;
+        assert.equal(httpCancel.cancelledRequestId, 'parity-cue-2');
+        assert.equal(httpCancel.status, 'pending');
+        assert.deepEqual(cueReceiptShape(stdioCancel), cueReceiptShape(httpCancel));
+        assert.deepEqual(cueReceiptShape(cliCancel), cueReceiptShape(httpCancel));
+        assert.equal(stdioCancel.cancelledRequestId, 'parity-cue-2');
         assert.equal(cliCancel.cancelledRequestId, 'parity-cue-2');
-        assert.equal(cliCancel.status, 'pending');
-        const cliCancelDelivered = (await deliver(cliOwner)).find((cmd: any) => cmd.requestId === 'parity-cancel-1')?.command;
-        assert.ok(cliCancelDelivered, 'CLI cancel must be delivered');
-        assert.equal(cliCancelDelivered.type, 'cue');
-        assert.equal(cliCancelDelivered.action, 'cancel');
-        assert.equal(cliCancelDelivered.cueId, 'parity-cue-2');
+        const httpCancelCmd = (await deliver(httpOwner)).find((cmd: any) => cmd.requestId === 'parity-cancel-1')?.command;
+        const stdioCancelCmd = (await deliver(stdioOwner)).find((cmd: any) => cmd.requestId === 'parity-cancel-1')?.command;
+        const cliCancelCmd = (await deliver(cliOwner)).find((cmd: any) => cmd.requestId === 'parity-cancel-1')?.command;
+        assert.ok(httpCancelCmd && stdioCancelCmd && cliCancelCmd, 'all three clients must deliver the cancel command');
+        assert.deepEqual(stdioCancelCmd, httpCancelCmd, 'stdio cancel command must equal HTTP');
+        assert.deepEqual(cliCancelCmd, httpCancelCmd, 'CLI cancel command must equal HTTP');
+        assert.equal(httpCancelCmd.type, 'cue');
+        assert.equal(httpCancelCmd.action, 'cancel');
+        assert.equal(httpCancelCmd.cueId, 'parity-cue-2');
 
-        // CLI take-control (CH2.10 recovery): `take-control go_back` maps to hosted_take_control
-        // with control scope and delivers one take_control command.
+        // ── Take-control recovery parity (CH2.10 / CH2.04): go_back via HTTP, stdio and CLI ──
+        const takeArgs = { requestId: 'parity-take-goback', action: 'go_back', bars: 4 };
+        const httpTake = await callOk(http.client, 'hosted_take_control', takeArgs);
+        const stdioTakeRaw = await stdio.callTool('hosted_take_control', takeArgs);
+        assert.equal(stdioTakeRaw.isError, false, JSON.stringify(stdioTakeRaw.structuredContent));
+        const stdioTake = stdioTakeRaw.structuredContent;
         const cliTakeRun = await runNodeCli([
             join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'),
             '--port',
@@ -1008,13 +1083,17 @@ test('HTTP MCP, stdio mcp-server.mjs and live-cli.mjs parity: same HUD, deck tra
         ]);
         assert.equal(cliTakeRun.code, 0, cliTakeRun.stdout + cliTakeRun.stderr);
         const cliTake = JSON.parse(cliTakeRun.stdout).result;
-        assert.equal(cliTake.requestId, 'parity-take-goback');
-        assert.equal(cliTake.status, 'pending');
-        const cliTakeDelivered = (await deliver(cliOwner)).find((cmd: any) => cmd.requestId === 'parity-take-goback')?.command;
-        assert.ok(cliTakeDelivered, 'CLI take-control must be delivered');
-        assert.equal(cliTakeDelivered.type, 'take_control');
-        assert.equal(cliTakeDelivered.action, 'go_back');
-        assert.equal(cliTakeDelivered.bars, 4);
+        for (const [client, receipt] of [['HTTP', httpTake], ['stdio', stdioTake], ['CLI', cliTake]] as const) {
+            assert.equal(receipt.requestId, 'parity-take-goback', `${client} take-control requestId`);
+            assert.equal(receipt.status, 'pending', `${client} take-control status`);
+        }
+        const httpTakeCmd = (await deliver(httpOwner)).find((cmd: any) => cmd.requestId === 'parity-take-goback')?.command;
+        const stdioTakeCmd = (await deliver(stdioOwner)).find((cmd: any) => cmd.requestId === 'parity-take-goback')?.command;
+        const cliTakeCmd = (await deliver(cliOwner)).find((cmd: any) => cmd.requestId === 'parity-take-goback')?.command;
+        assert.ok(httpTakeCmd && stdioTakeCmd && cliTakeCmd, 'all three clients must deliver the take-control command');
+        assert.deepEqual(stdioTakeCmd, httpTakeCmd, 'stdio take-control command must equal HTTP');
+        assert.deepEqual(cliTakeCmd, httpTakeCmd, 'CLI take-control command must equal HTTP');
+        assert.deepEqual(httpTakeCmd, { type: 'take_control', action: 'go_back', bars: 4 });
     } finally {
         stdio.close();
         if (bridgeProc) {

@@ -124,18 +124,20 @@ Evidencia abreviada:
 | 18 | `hosted_take_wait` | `read` | **verificado** | mcp |
 | 19 | `hosted_slot_fill` | `perform` | **verificado** | mcp |
 | 20 | `hosted_perform` | `control` | **verificado** | mcp; w2 (entrega de `perform.v14`) |
-| 21 | `hosted_take_control` | `control` | **verificado** | w2 (test 16): `go_back`/`start`/`stop`/`save_loop`, `insufficient_scope` sin `control`, recibo idempotente, replay tras `applied` (mismo `requestId`/`expiresAt`, sin reenvío), campos opcionales pasados tal cual, una sola entrega y `scheduled`+`applied` en el mismo sync; alias CLI `take-control go_back` en la paridad (test 13). UI de Performer en navegador real: no ejecutada. |
+| 21 | `hosted_take_control` | `control` | **verificado** | w2 (test 16): `go_back`/`start`/`stop`/`save_loop`, `insufficient_scope` sin `control`, recibo idempotente, replay tras `applied` (mismo `requestId`/`expiresAt`, sin reenvío), campos opcionales pasados tal cual, una sola entrega y `scheduled`+`applied` en el mismo sync; paridad HTTP MCP + stdio + CLI `take-control go_back` (test 13). UI de Performer en navegador real: no ejecutada. |
 | 22 | `hosted_sound_search` | ninguno | **verificado** | mcp |
 | 23 | `hosted_style_guide` | ninguno | **verificado** | mcp |
 | 24 | `hosted_rehearse` | `read` | **verificado** | mcp |
 | 25 | `hosted_help` | ninguno | **verificado** | mcp, w1, w2 (catálogo de 32 y entradas `since: "1.4"`) |
-| 26 | `hosted_studio_hud` | `read` | **verificado** | w1 (10+), w2 (13); HTTP MCP real, stdio y CLI |
+| 26 | `hosted_studio_hud` | `read` | **verificado** | w1 (10+), w2 (8, 13); HTTP MCP real, stdio y CLI; la paridad (test 13) compara además el lead time calculado: `leadTimeMs` 875, `nextSafeBar` 6, `leadTimeBars` 0.4375 y corte de 50 ms |
 | 27 | `hosted_crate_browse` | `read` | **verificado** | w2 (12+): grant activo/revocado/caducado/no compartido, sin rutas locales |
-| 28 | `hosted_cue_preview` | `read` | **verificado** | w2 (10+): descriptor aislado determinista, nunca toca el máster |
-| 29 | `hosted_deck_perform` | `control` | **verificado** | w2 (21+): eq/transición/stem/stop/play, `nextSafeBar`, replay, conflicto, scope |
-| 30 | `hosted_bundle_schedule` | `control` | **verificado** | w2 (16+): atómico (inválido → nada guardado), un solo comando, replay/conflicto |
-| 31 | `hosted_cue_replace` | `perform` | **verificado** | w2 (11+): corte de 50 ms a ambos lados, `cue_locked` intacto, `cue_not_found`, replay |
-| 32 | `hosted_cue_cancel` | `perform` | **verificado** | w2 (10+): corte de 50 ms, comando `cue` cancel, replay tras desaparecer de `nextCues` |
+| 28 | `hosted_cue_preview` | `read` | **verificado** | w2 (10+): descriptor aislado determinista, nunca toca el máster; paridad HTTP MCP + stdio + CLI `preview` (test 13) |
+| 29 | `hosted_deck_perform` | `control` | **verificado** | w2 (21+): eq/transición/stem/stop/play, `nextSafeBar`, replay, conflicto, scope; paridad HTTP MCP + stdio + CLI `deck` (test 13) |
+| 30 | `hosted_bundle_schedule` | `control` | **verificado** | w2 (16+): atómico (inválido → nada guardado), un solo comando, replay/conflicto; paridad HTTP MCP + stdio + CLI `bundle` (test 13) |
+| 31 | `hosted_cue_replace` | `perform` | **verificado** | w2 (11+): corte de 50 ms a ambos lados, `cue_locked` intacto, `cue_not_found`, replay; paridad HTTP MCP + stdio + CLI `cue-replace` (test 13) |
+| 32 | `hosted_cue_cancel` | `perform` | **verificado** | w2 (10+): corte de 50 ms, comando `cue` cancel, replay tras desaparecer de `nextCues`; paridad HTTP MCP + stdio + CLI `cue-cancel` (test 13) |
+
+**Cobertura de CH2.10 (superficies de cliente):** la paridad del test 13 ejecuta la misma operación por HTTP MCP real, stdio `mcp-server.mjs` y `live-cli.mjs serve-remote` + alias: vista de estado y lead time (`hosted_studio_hud`/`hud`, con valores calculados comparados), operación de grupo (`hosted_bundle_schedule`/`bundle`), reemplazo y cancelación de cue (`cue-replace`/`cue-cancel`), recuperación (`hosted_take_control go_back`/`take-control go_back`) y preview (`hosted_cue_preview`/`preview`). `timeline` tiene prueba de CLI (tests 13 y 14); **no** hay herramienta MCP de timeline (el catálogo sigue en 32 y la latencia segmentada se calcula desde un take log), así que timeline no tiene prueba MCP.
 
 ### B. Matriz por IDE / cliente (6 nombres + VS Code)
 
@@ -167,6 +169,7 @@ npx tsc --noEmit                                                                
 
 - Apps IDE reales de ZCode, WorkBuddy, DeepSeek, Cursor, Claude Code, Codex o VS Code: **no ejecutadas**. Untested no es soportado.
 - `hosted_take_control`: verificado por HTTP MCP (recibo, entrega, ack→`applied`, scope `control`) y por el alias CLI `take-control`; la **UI de Performer en navegador real** no se ejecutó en esta pasada.
+- CH2.10: estado/lead time, operación de grupo, cue replace/cancel, recuperación (`go_back`) y preview tienen prueba por HTTP MCP real, stdio y CLI (test 13). `timeline` solo tiene prueba de CLI (tests 13/14): no se añadió herramienta MCP (catálogo fijado en 32).
 - Ejecución real de navegador de las tareas de championship (requiere servidor Studio vivo y dispositivo de audio): no ejecutada; la lógica está cubierta por pruebas unitarias/integración.
 - Motores reales Demucs/generativos y bucles de modelo de cada IDE: no ejecutados.
 - La latencia (`SegmentedLatencyBreakdown`) se calcula con `live-cli timeline` desde un take log; no va embebida en los recibos de herramienta.

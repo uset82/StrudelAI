@@ -1,50 +1,59 @@
-# DeepSeek CH2.10 groundwork — `hosted_take_control` over HTTP MCP and CLI `take-control`
+# DeepSeek CH2.10 — CLI + MCP stdio surface for state view, lead time, group op, cue controls, preview, recovery and timeline
 
-**Status:** groundwork; **CH2.10 not formally claimed as delivered** (no CH2.10 assignment message received). The plan lists CH2.10 as depending on CH2.01–CH2.07 (server side), which are not yet on this branch; this pass closes the one part that already existed in the DeepSeek lane but had no direct behavioural evidence: the recovery/take-control tool.
+**Status:** delivered for review (Wave 2, DeepSeek lane; follows accepted DS-W2 `ee2f609` and the CH2.08/09/14 acceptance at `0bcbaf5`).
+**Caveat up front:** `timeline` has **CLI tests only** (tests 13/14); no `hosted_timeline` MCP tool was added, because the accepted catalogue is pinned at **32 tools** by `test_studio_hosted_mcp.ts` and the segmented latency needs take-log data the server does not hold. That MCP/stdio test for timeline is the one item of CH2.10's "each has a CLI test and an MCP test" not present; the supervisor was asked (`msg_1798396364260_9844abfb`) and had not answered at delivery time.
 
-## What was added
+## What CH2.10 asks for, and where each surface is proven
 
-### `test_dj4_deepseek_w2.ts` — test 16 (HTTP MCP, real hosted route)
+The plan line: *"CLI + MCP stdio expose the state view (CH2.01), lead time (CH2.02), group op (CH2.03), cue replace/cancel/recover (CH2.04), preview (CH2.06) and timeline (CH0.04). — Done when: each has a CLI test and an MCP test."*
+
+| Surface | Tool(s) / CLI | MCP test | stdio test | CLI test |
+|---|---|---|---|---|
+| State view | `hosted_studio_hud` / `hud` | w2 test 8 (fields), test 13 (HTTP parity) | test 13 | test 13 (`hud` alias) |
+| Lead time | HUD `leadTimeMs`/`leadTimeBars`/`nextSafeBar`/`leadTimeCutoffMs` + `computeStudioHudLeadTime` / `computeCueSchedulingCutoff` | w2 test 7 (4/4 and 7/8 units), test 8, test 13 (HTTP: 875 ms, 0.4375 bars, `nextSafeBar` 6) | test 13 (same computed values) | test 13 (`hud --beat-phase 0.25`, same computed values) |
+| Group op | `hosted_bundle_schedule` / `bundle` | w2 test 8 (atomicity: invalid mix/draft → nothing stored; one command), test 13 | test 13 | test 13 (`bundle` alias) |
+| Cue replace | `hosted_cue_replace` / `cue-replace` | w2 test 8 (cutoff both sides, `cue_locked`, `cue_not_found`, replay), test 15 (lost-reply replay), test 13 | test 13 | test 13 (`cue-replace` alias) |
+| Cue cancel | `hosted_cue_cancel` / `cue-cancel` | w2 test 8, test 13 | test 13 | test 13 (`cue-cancel` alias) |
+| Recover | `hosted_take_control go_back` / `take-control go_back` | w2 test 16 (see below) | test 13 | test 13 (`take-control go_back`) |
+| Preview | `hosted_cue_preview` / `preview` | w2 test 8 (isolated, determinism, no master track), test 13 | test 13 | test 13 (`preview` alias) |
+| Timeline | `live-cli timeline --log` | **none — no MCP tool** (see caveat) | **none** | w2 tests 13 and 14 |
+
+`docs/STUDIO_COMPATIBILITY.md` §A/§D records the same mapping for every command.
+
+## Test 13 (parity) — what the three paths now execute
+
+`test_dj4_deepseek_w2.ts` → "HTTP MCP, stdio mcp-server.mjs and live-cli.mjs parity: same HUD, deck transition and Strudel bundle" (the node suite runs it through `tools/studio-hosted/tests/parity.test.mjs`):
+
+- **HUD + lead time:** HTTP, stdio and CLI `hud --beat-phase 0.25` must be deeply equal, and each must compute `nextSafeBar: 6`, `leadTimeMs: 875`, `leadTimeBars: 0.4375`, `leadTimeCutoffMs: 50` (bar 5, beat 3, 4/4, 120 BPM).
+- **Deck transition** and **Strudel bundle:** already compared (same receipts and delivered command across HTTP MCP, stdio and CLI `deck`/`bundle`).
+- **Preview:** HTTP, stdio (`hosted_cue_preview`) and CLI `preview` alias return the same isolated descriptor.
+- **Cue replace:** HTTP, stdio and CLI `cue-replace` replace the same queued cue (`parity-cue-1`); receipts (`requestId`, `status`, `targetBar`, `idempotencyKey`, `leadTimeMs`, `replacedRequestId`) and the delivered `perform` + `perform.v14 { kind: 'cue_control', action: 'replace', targetRequestId, source }` command are equal across the three.
+- **Cue cancel:** HTTP, stdio and CLI `cue-cancel` cancel the same queued cue (`parity-cue-2`); receipts and the delivered `cue` cancel command (`cueId: 'parity-cue-2'`) are equal.
+- **Take-control recovery:** HTTP, stdio and CLI `take-control go_back` submit `hosted_take_control` → pending receipt; all three deliver the identical `{ type: 'take_control', action: 'go_back', bars: 4 }` command.
+
+## Test 16 (HTTP MCP, real hosted route) — `hosted_take_control` detail
 
 `hosted_take_control over HTTP MCP: control scope required, idempotent receipts, go_back/start/stop/save_loop fields, one delivery and startup ack+applied`
 
-Against the real hosted route (`createHostedPairingNextRoute` + `FileHostedPairingStore`) and the real 32-tool MCP server:
-
-- `go_back` with `{ requestId, action: 'go_back', bars: 5 }` → pending receipt, explicit `requestId` preserved, no invented `targetBar`, `expiresAt` present.
-- Duplicate submission 400 ms later with the same `requestId` and command → same receipt, same `expiresAt` (no TTL extension, no second command); same `requestId` with a different action → `request_conflict`.
-- Invalid input rejected before storing: `action: 'dance'`, `bars: 0`, unknown field → `invalid_input`.
-- Owner sync delivers exactly one `take_control` command (`action: 'go_back'`, `bars: 5`); a second pre-ack sync redelivers the same `requestId` (at-least-once), never a duplicate move.
-- Recovery completion: `commandAcks: [{ status: 'scheduled' }]` + `commandUpdates: [{ status: 'applied', actualBar: 7 }]` in the same sync → both accepted; `hosted_command_status` reads `applied`/`actualBar: 7`; a retry of the original call returns `applied` with the same `expiresAt`; the next sync does not redeliver.
-- `start` passes `bpm: 128`, `bars: 32`, `checkTake: true`, `tailSeconds: 4` through unchanged; ack `scheduled` + update `applied actualBar 6` in the same sync is accepted (this exercises the DS-W2 widening of `expectsCommandUpdate()` to **all** `take_control` actions, not only `go_back`).
-- `save_loop` and `stop` (`tailSeconds: 2`) are delivered with their fields.
-- Read-only pairing (`scopes: ['read']`): `hosted_take_control` → `insufficient_scope` for both `go_back` and `start`.
-- `hosted_take_control` is also asserted as `insufficient_scope` in the existing scope-enforcement block of the v1.4 tools test (test 8).
-
-### `test_dj4_deepseek_w2.ts` — parity test (test 13) CLI alias
-
-`live-cli.mjs take-control go_back --request-id parity-take-goback --bars 4` on the CLI bridge → pending receipt with that `requestId`, delivered command `{ type: 'take_control', action: 'go_back', bars: 4 }` to the paired owner. That gives the alias both an MCP test (test 16) and a CLI test (test 13).
-
-### Docs updated
-
-- `docs/STUDIO_COMPATIBILITY.md`: table A row 21 (`hosted_take_control`) is now **verificado** with the executed evidence above; limits note replaced accordingly; W1+W2 evidence count updated to 24/24; `tsc` line updated to the current repo-wide fact (only another lane's WIP fails).
-- `docs/STUDIO_IDE_GUIDE.md`: evidence count 24/24; limits list now says `hosted_take_control` is covered over HTTP MCP and CLI, while the real browser Performer UI was not launched.
-- `docs/STUDIO_SWITCHES.md`: section F.5 evidence count 24/24 and same clarification.
-- `docs/handoffs/dj4/deepseek/ch2-client-contract.md`: addendum after review.
+- `go_back` (`bars: 5`) → pending receipt, explicit `requestId`, no invented `targetBar`.
+- Duplicate 400 ms later with same `requestId` + command → same receipt and `expiresAt` (no TTL extension, no second command); different action with same `requestId` → `request_conflict`.
+- Invalid input before storage: `action: 'dance'`, `bars: 0`, unknown field → `invalid_input`.
+- Owner sync delivers exactly one command; a second pre-ack sync redelivers the same `requestId` only.
+- `commandAcks: [{ status: 'scheduled' }]` + `commandUpdates: [{ status: 'applied', actualBar: 7 }]` in the same sync → both accepted; `hosted_command_status` reads `applied`/`actualBar: 7`; retry returns `applied`, same `expiresAt`; next sync does not redeliver.
+- `start` passes `bpm: 128`, `bars: 32`, `checkTake: true`, `tailSeconds: 4` unchanged; ack `scheduled` + update `applied actualBar 6` in the same sync is accepted (widened `expectsCommandUpdate()` covers all `take_control` actions). `save_loop`, `stop` (`tailSeconds: 2`) delivered.
+- Read-only pairing → `insufficient_scope` for `go_back` and `start` (also asserted in the v1.4 scope block, test 8).
 
 ## Verification (executed)
 
 ```powershell
-npx tsx --test --test-force-exit test_dj4_deepseek_w2.ts                                  # 16/16
-npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts          # 24/24
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts          # 24/24 (W1 8, W2 16)
 node --test tools/studio-hosted/tests/*.test.mjs                                          # 104: 99 pass, 5 skipped, 0 fail
 npx eslint test_dj4_deepseek_w2.ts                                                        # clean
-npx tsc --noEmit                                                                          # only test_dj4_opencode_w1.ts (other lane, WIP)
+npx tsc --noEmit                                                                          # solo falla el WIP de otra lane (test_dj4_opencode_w1.ts, ./placeholder)
 ```
 
-## What still belongs to CH2.10 and is not done here
+## Residual limits
 
-Plan wording: "CLI + MCP stdio expose the state view (CH2.01), lead time (CH2.02), group op (CH2.03), cue replace/cancel/recover (CH2.04), preview (CH2.06) and timeline (CH0.04). — Done when: each has a CLI test and an MCP test."
-
-- **Done / covered now:** `hosted_take_control` via MCP (test 16) and CLI `take-control` (test 13); cue replace/cancel and preview via HTTP MCP, stdio bridge and CLI (test 13 + W2 tests); timeline via `live-cli timeline` tests 13/14 (CLI only; no MCP tool, catalogue stays 32 — pending supervisor decision).
-- **Waiting on the server side:** state view (CH2.01), lead time (CH2.02), group op (CH2.03), and a dedicated cue recover beyond `hosted_take_control go_back` (CH2.04) are not on this branch yet; no tool names exist to expose in CLI/stdio. Once CH2.01–CH2.07 land, CH2.10 needs a CLI test + MCP test per new surface.
-- **Not run:** real browser Performer UI for take control; real IDE apps.
+- **Timeline MCP/stdio test missing** (no tool; see caveat). Timeline CLI covers real `PerformanceTimeline.toJSON()` logs (test 14) and generic fixtures (test 13); CH0.03 browser instrumentation is still not wired into live take logs, so real-format logs are built by tests/tools for now.
+- Real browser Performer UI, real IDE apps, real championship browser runs and real Demucs/generative engines were not executed.
+- CH2.01–CH2.07 are ZCode's tasks in the plan; the surfaces above are exercised through DS-W2's `hosted_studio_hud`/`hosted_bundle_schedule`/`hosted_cue_*` and the real hosted route. If ZCode's server work changes tool names or adds a dedicated recover tool, this table must be refreshed.

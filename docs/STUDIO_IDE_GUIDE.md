@@ -348,7 +348,7 @@ Copy the JSON result into **DJ → Phrase transition → Import CLI or MCP trans
 ### What is verified
 
 - `tools/list` returns **32 tools**: 25 v1.0–v1.3 tools + 7 v1.4 tools (`hosted_studio_hud`, `hosted_crate_browse`, `hosted_cue_preview`, `hosted_deck_perform`, `hosted_bundle_schedule`, `hosted_cue_replace`, `hosted_cue_cancel`). `hosted_help` matches `tools/list` and marks the new entries `since: "1.4"`.
-- **Three-path parity**: the same HUD, deck transition, Strudel bundle, crate browse, preview and cue cancel run through (1) HTTP MCP against the real hosted route, (2) the stdio bridge spawned as `mcp-server.mjs`, and (3) `live-cli.mjs serve-remote` + CLI. Receipts, delivered commands and HUD views are compared in `test_dj4_deepseek_w2.ts`; the node suite runs it via `tools/studio-hosted/tests/parity.test.mjs`.
+- **Three-path parity**: the same HUD (including the computed lead time: 875 ms and `nextSafeBar` 6 at bar 5, beat 3, phase .25, 120 BPM), deck transition, Strudel bundle, cue preview, cue replace, cue cancel and `take_control go_back` recovery run through (1) HTTP MCP against the real hosted route, (2) the stdio bridge spawned as `mcp-server.mjs`, and (3) `live-cli.mjs serve-remote` + CLI aliases; crate browse is compared HTTP vs CLI. Receipts, delivered commands, HUD views and the cue-control commands are compared in `test_dj4_deepseek_w2.ts`; the node suite runs it via `tools/studio-hosted/tests/parity.test.mjs`.
 - **v1.4 arguments** are validated against the server zod schemas (`tools/studio-hosted/tests/contract.test.mjs` → the CH2.08 test in `test_dj4_deepseek_w2.ts`).
 - **Command coverage** (32 tools): see `docs/STUDIO_COMPATIBILITY.md` → «Contrato de cliente v1.4».
 
