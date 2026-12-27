@@ -27,6 +27,9 @@ export type Hearing = {
     /** Actionable FOH sound-engineering diagnostics (sidechain pocket, sub-bass mud, crest compression). */
     fohHints?: string[];
 };
+/** CH3.01/CH3.06: a labeled reading with measurement point, window, age, coverage and the 4-band split. */
+export type LabeledHearing = Hearing & { bands: FohBandsV3; meta: HearingMetadataV3 };
+
 /**
  * What one source did in a tenth of a second: its highest sample, the power of its lows, mids and highs, and of each
  * octave as the ear weighs it. `foh` is the DJ4 FOH split: sub (<60 Hz), lowMid (60-200), mid (200-4000), high (>4000).
@@ -318,10 +321,14 @@ export class Ears {
         };
     }
 
-    /** CH3.01: v1 reading plus its measurement point, window, age and coverage (v1 shape stays untouched). */
-    readLabeled(): (Hearing & { meta: HearingMetadataV3 }) | null {
+    /** CH3.01/CH3.06: v1 reading plus labeled metadata and the 4-band split (v1 shape stays untouched). */
+    readLabeled(): LabeledHearing | null {
         const hearing = this.read();
-        return hearing ? { ...hearing, meta: this.metadata() } : null;
+        return hearing ? {
+            ...hearing,
+            bands: fohBandsOf(this.moments.map(({ mix }) => mix)),
+            meta: this.metadata(),
+        } : null;
     }
 
     /**
@@ -459,8 +466,8 @@ export class StudioEars {
         return this.ears.read();
     }
 
-    /** CH3.01: labeled v1 reading plus the post-limiter v3 summary when available. */
-    readLabeled(): (Hearing & { meta: HearingMetadataV3 }) | null {
+    /** CH3.01/CH3.06: labeled v1 reading with the 4-band split. */
+    readLabeled(): LabeledHearing | null {
         this.asked = performance.now();
         this.timer ??= setInterval(() => this.listen(), TICK * 1000);
         return this.ears.readLabeled();

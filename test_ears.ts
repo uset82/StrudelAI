@@ -171,3 +171,54 @@ test('CH3.01: labeled mixer snapshot reports coverage and lists absent stems as 
     assert.equal(snap.meta.missingSamples.filter((s) => s.startsWith('track:')).length, 3);
     assert.ok(snap.meta.silentChannels.some((s) => s.includes('bass')));
 });
+
+test('CH3.06: sub-bass below 60 Hz is separate from the wider low band (45 / 110 / 170 Hz + silent)', () => {
+    const probe = (hz: number, level: number) => {
+        const moment = sound(hz, level);
+        const ears = new Ears();
+        for (let tick = 0; tick < 20; tick++) ears.add(moment, { bass: moment });
+        const labeled = ears.readLabeled()!;
+        const v3 = ears.readV3()!;
+        assert.ok(labeled && v3, `labeled and v3 readings exist for ${hz} Hz`);
+        assert.deepEqual(labeled.bands, v3.mix.bands, 'labeled bands match v3 bands');
+        return { labeled, v3 };
+    };
+
+    // 45 Hz sits strictly below 60 Hz: sub carries it, lowMid (60-200 Hz) does not.
+    const sub = probe(45, .5);
+    assert.ok(sub.labeled.bands.sub > -15, `45 Hz sub band: ${sub.labeled.bands.sub}`);
+    assert.ok(sub.labeled.bands.lowMid < sub.labeled.bands.sub - 10, `45 Hz must not leak into lowMid: ${sub.labeled.bands.lowMid}`);
+    assert.ok(sub.labeled.bands.mid <= -60 && sub.labeled.bands.high <= -60);
+    near(sub.labeled.mix.low, sub.labeled.bands.sub, 1, '45 Hz wide low equals sub');
+    assert.equal(sub.v3.subBassCollapseWarning, false, 'strong sub with active bass is not a collapse');
+
+    // 110 Hz and 170 Hz sit in the wider low band but above 60 Hz: not sub-bass.
+    for (const hz of [110, 170]) {
+        const lowMid = probe(hz, .5);
+        assert.ok(lowMid.labeled.bands.lowMid > -15, `${hz} Hz lowMid band: ${lowMid.labeled.bands.lowMid}`);
+        assert.ok(lowMid.labeled.bands.sub < -50, `${hz} Hz must not count as sub: ${lowMid.labeled.bands.sub}`);
+        near(lowMid.labeled.mix.low, lowMid.labeled.bands.lowMid, 1, `${hz} Hz wide low equals lowMid`);
+        assert.deepEqual(lowMid.v3.meta.silentStems, []);
+    }
+    const h170 = probe(170, .5);
+    assert.ok(h170.labeled.bands.lowMid > h170.labeled.bands.mid + 10, '170 Hz stays out of the mid band');
+
+    // The wide low band is the union of sub (<60 Hz) and lowMid (60-200 Hz).
+    for (const [hz, level] of [[45, .5], [110, .5], [170, .5]] as const) {
+        const { labeled } = probe(hz, level);
+        const union = 10 * Math.log10(10 ** (labeled.bands.sub / 10) + 10 ** (labeled.bands.lowMid / 10));
+        near(labeled.mix.low, Math.max(-70, union), 1, `${hz} Hz wide low = sub + lowMid`);
+    }
+
+    // Silent input: every band at the -70 dB floor, nothing mislabelled as a missing sample.
+    const silentEars = new Ears();
+    for (let tick = 0; tick < 20; tick++) silentEars.add(silence, { bass: silence });
+    const silent = silentEars.readLabeled()!;
+    const silentV3 = silentEars.readV3()!;
+    assert.deepEqual(silent.bands, { sub: -70, lowMid: -70, mid: -70, high: -70 });
+    assert.equal(silent.mix.loudness, -70);
+    assert.equal(silent.meta.coverageRatio, 0.25);
+    assert.deepEqual(silent.meta.silentStems, ['bass']);
+    assert.deepEqual(silent.meta.missingSamples, []);
+    assert.equal(silentV3.subBassCollapseWarning, false, 'silence is not a sub-bass collapse');
+});
