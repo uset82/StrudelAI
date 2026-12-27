@@ -239,9 +239,34 @@
     gap: 10px;
 }
 
-/* While a proposal waits for an answer, Run and Stop stay in view below it. On a small screen the take panel makes room. */
+/*
+ * Desktop: the score keeps at least ten lines (10 × 24 px) under the editor's 156 px of toolbar and status bars.
+ * While a proposal waits, the stage used to be floored at 9.5rem (152 px), less than that chrome, so a long card left
+ * nothing of the code in view. The floor only steps down on a short window, where the header (99 px), the closed take
+ * panel's summary (36 px), a card (144 px at least) and the mixer dock still have to fit around it.
+ */
 @media (min-width: 1100px) {
-    .shell:has(> [data-setlist-review], > [data-code-draft-review]) > .stageArea { min-height: 9.5rem; }
+    .shell { --code-stage-floor: clamp(9.5rem, calc(100dvh - 257px), 25rem); }
+    .shell:has(> [data-setlist-review], > [data-code-draft-review]) { --code-stage-floor: clamp(9.5rem, calc(100dvh - 437px), 25rem); }
+    .shell:has(> [data-setlist-review], > [data-code-draft-review]):has(> [data-live-take][open]) { --code-stage-floor: clamp(9.5rem, calc(100dvh - 401px), 25rem); }
+
+    /* Run and Stop stay in view below a proposal, and so does the score. */
+    .shell:has(> [data-setlist-review], > [data-code-draft-review]) > .stageArea { min-height: var(--code-stage-floor); }
+
+    /* A long card scrolls inside the room left above the mixer dock, instead of taking the whole column. */
+    .shell > [data-setlist-review],
+    .shell > [data-code-draft-review] { max-height: max(9rem, calc(100dvh - 435px - var(--code-stage-floor))); }
+}
+
+/* On a short window the mixer dock gives way last: it scrolls inside instead of pushing the score off the screen. */
+@media (min-width: 1100px) and (max-height: 979px) {
+    .shell:has(> [data-live-take][open]) > .stageArea ~ * { min-height: 0; overflow: auto; }
+
+    .shell:has(> [data-setlist-review], > [data-code-draft-review]):not(:has(> [data-live-take][open])) > .stageArea ~ * {
+        flex: 0 1 auto;
+        min-height: 3.5rem;
+        overflow: auto;
+    }
 }
 @media (max-width: 1099px) {
     .shell:has(> [data-setlist-review], > [data-code-draft-review]) > [data-live-take] > :not(summary) { max-height: 9rem; }
@@ -250,12 +275,13 @@
 /*
  * Desktop: the open take panel stands beside the code, in the place of the tree, and scrolls on its own.
  * Stacked above the code it left two and a half lines of the score visible during a take.
+ * The code's row is floored at `--code-stage-floor`, so a short window takes the height from the mixer dock instead.
  */
 @media (min-width: 1100px) {
     .shell:has(> [data-live-take][open]) {
         display: grid;
         grid-template-columns: minmax(0, 1fr) clamp(300px, 42%, 440px);
-        grid-template-rows: repeat(4, auto) 1fr auto;
+        grid-template-rows: repeat(4, auto) minmax(var(--code-stage-floor), 1fr) auto;
     }
 
     .shell:has(> [data-live-take][open]) > * {

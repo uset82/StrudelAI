@@ -1,0 +1,146 @@
+/*
+ * Stem strip (DJ4.33): four smoked-glass pads, one per part of a deck.
+ * The pads are the global optical keys (`src/styles/optical-key.css`); this file only lays them out
+ * and dims a stem that is out of the mix. Brass is the fader cap and a selection, never a label.
+ */
+.strip {
+    display: grid;
+    gap: .55rem;
+    padding: .6rem;
+    border-radius: 8px;
+    background: var(--g3d-loam);
+    border: 1px solid var(--g3d-seam);
+    color: var(--g3d-sage);
+    font-size: .74rem;
+    font-variant-numeric: tabular-nums;
+}
+.top,
+.foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .4rem .6rem;
+}
+.deck {
+    color: var(--g3d-bone);
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+.stems {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .5rem;
+}
+/* A stem column: the pad across the top, then the trim, then the solo key beside the state and gain. */
+.stem {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: .3rem .4rem;
+    min-width: 0;
+}
+.stem > .pad {
+    grid-column: 1 / -1;
+    width: 100%;
+    --ok-pad-x: 4px;
+    --ok-font-size: .72rem;
+    --ok-radius-outer: 8px;
+    --ok-radius-inner: 11px;
+}
+/* Out of the mix: the face goes dark and its label fades. No lit colour on a stem that is not playing. */
+.stem > .pad[data-muted="true"],
+.stem > .pad[data-held="true"] {
+    --ok-body: var(--g3d-canopy);
+    --ok-body-deep: var(--g3d-subsoil);
+    --ok-softbox: 0.1;
+    --ok-strip: 0.08;
+    --ok-label: var(--g3d-lichen-text);
+}
+/* In STEREO mode the parts are not playing, so the whole set reads inert. */
+.strip[data-dj-stem-mode="stereo"] .stems {
+    opacity: 0.5;
+}
+/* The gain trim: a recessed lane with a machined-brass cap. The control is 44 px tall to the finger. */
+.trim {
+    -webkit-appearance: none;
+    appearance: none;
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+}
+.trim::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--g3d-subsoil);
+    box-shadow: inset 0 1px 2px rgba(3, 8, 5, 0.6);
+}
+.trim::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -7px;
+    border-radius: 50%;
+    background: var(--g3d-brass);
+    border: 1px solid var(--g3d-brass-deep);
+    box-shadow:
+        inset 0 1px 0 color-mix(in oklab, var(--g3d-amber) 55%, white),
+        0 1px 0 var(--g3d-brass-shadow);
+}
+.trim::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--g3d-subsoil);
+}
+.trim::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--g3d-brass);
+    border: 1px solid var(--g3d-brass-deep);
+}
+.trim:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+.trim:focus-visible {
+    outline: 2px solid var(--g3d-brass);
+    outline-offset: 2px;
+}
+.solo {
+    grid-row: 3;
+}
+.gain {
+    display: grid;
+    line-height: 1.15;
+    color: var(--g3d-bone);
+    font-family: var(--g3d-mono);
+    white-space: nowrap;
+}
+.state {
+    color: var(--g3d-lichen-text);
+    font-family: var(--g3d-font);
+    font-size: .62rem;
+    letter-spacing: .06em;
+}
+.stem[data-audibility="solo"] .state {
+    color: var(--g3d-brass);
+}
+.notice {
+    color: var(--g3d-rust);
+}
+.hint {
+    color: var(--g3d-lichen-text);
+}
+/* A phone: two parts to a row, so each pad keeps its width. */
+@media (max-width: 480px) {
+    .stems {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}

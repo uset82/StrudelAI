@@ -1,0 +1,140 @@
+/*
+ * Crate browser (DJ4.34): a list, not a wall of cards. One seam between tracks.
+ * Amber marks a key that fits the deck that is playing. Brass is only on a focus ring here.
+ */
+.panel {
+    display: grid;
+    gap: .45rem;
+    padding: .6rem;
+    border-radius: 8px;
+    background: var(--g3d-loam);
+    border: 1px solid var(--g3d-seam);
+    color: var(--g3d-sage);
+    font-size: .74rem;
+    font-variant-numeric: tabular-nums;
+}
+.head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .3rem .6rem;
+}
+.title {
+    margin: 0;
+    color: var(--g3d-bone);
+    font-size: .72rem;
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+.meta {
+    color: var(--g3d-lichen-text);
+    font-size: .7rem;
+}
+.empty {
+    margin: 0;
+    color: var(--g3d-lichen-text);
+}
+.list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    max-height: 22rem;
+    overflow-y: auto;
+}
+.row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+        "main load"
+        "facts load";
+    align-items: center;
+    gap: .3rem .7rem;
+    padding: .5rem .1rem;
+    border-top: 1px solid color-mix(in srgb, var(--g3d-seam) 70%, transparent);
+}
+.row:first-child {
+    border-top: 0;
+}
+.main {
+    grid-area: main;
+    display: grid;
+    min-width: 0;
+}
+.name {
+    color: var(--g3d-bone);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.artist {
+    color: var(--g3d-sage);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.facts {
+    grid-area: facts;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .6rem;
+}
+.fact {
+    color: var(--g3d-lichen-text);
+    white-space: nowrap;
+}
+.license {
+    padding: .08rem .45rem;
+    border-radius: 999px;
+    border: 1px solid var(--g3d-seam);
+    color: var(--g3d-sage);
+    text-decoration: none;
+    white-space: nowrap;
+}
+/* A licence link is a 44 x 44 target at every breakpoint. */
+a.license {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+}
+a.license:hover {
+    color: var(--g3d-bone);
+    border-color: var(--g3d-brass);
+}
+a.license:focus-visible {
+    outline: 2px solid var(--g3d-brass);
+    outline-offset: 2px;
+}
+.shift,
+.unverified {
+    color: var(--g3d-amber);
+}
+.keyMatch {
+    color: var(--g3d-amber);
+    font-weight: 600;
+}
+.row > :global(.optical-key) {
+    grid-area: load;
+}
+.notice {
+    margin: 0;
+    color: var(--g3d-rust);
+}
+/* A phone: the load key drops under the track instead of squeezing its name. */
+@media (max-width: 480px) {
+    .row {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            "main"
+            "facts"
+            "load";
+    }
+    .row > :global(.optical-key) {
+        justify-self: start;
+    }
+}
