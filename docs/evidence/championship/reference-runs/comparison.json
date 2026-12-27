@@ -1,0 +1,34 @@
+{
+  "command": "node tools/live-dj-bench/reference-run.mjs --mode=offline --repeat=2",
+  "comparison": {
+    "verdict": "comparable",
+    "identicalEvidenceDigest": true,
+    "pinnedFieldDiffs": [],
+    "metricDiffs": [],
+    "missingObservations": [],
+    "statusA": "completed",
+    "statusB": "completed",
+    "tolerance": {
+      "cueTimeMs": 50,
+      "peakDbfs": 0.5,
+      "integratedLufs": 1,
+      "appliedOnBarDelta": 0
+    },
+    "checkedFields": [
+      "pinned.*",
+      "profileHash",
+      "mode",
+      "status",
+      "metrics.appliedOnBar",
+      "metrics.plannedCues",
+      "metrics.peakDbfs",
+      "metrics.integratedLufs",
+      "metrics.maxLateMs",
+      "metrics.passed",
+      "cueGrid",
+      "timeline.*"
+    ]
+  },
+  "run1": "a2c71987f27f5e669787bcb0f1c6e4595063ead5fba640903d4bdda0721e2c5d",
+  "run2": "a2c71987f27f5e669787bcb0f1c6e4595063ead5fba640903d4bdda0721e2c5d"
+}

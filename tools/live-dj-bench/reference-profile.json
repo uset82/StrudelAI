@@ -1,0 +1,48 @@
+{
+  "profileId": "championship-reference-v1",
+  "profileVersion": 1,
+  "description": "Fixed, original reference performance for CH0.02. Pins device, sample rate, browser, assets and recording settings so consecutive runs on one build produce comparable evidence.",
+  "taskId": "sunrise-64",
+  "taskFile": "bench/live-dj/tasks/sunrise-64.json",
+  "crateFile": "bench/live-dj/crates/season1-cc0/crate.json",
+  "agent": "reference",
+  "bpm": 128,
+  "meter": "4/4",
+  "device": {
+    "audioDevice": "default-output",
+    "audioDeviceMeasured": false,
+    "outputChannels": 2
+  },
+  "sampleRateHz": 48000,
+  "browser": {
+    "name": "msedge",
+    "version": "resolved-at-runtime",
+    "viewport": "1440x900",
+    "headless": true,
+    "mutedAudioOutput": true
+  },
+  "recording": {
+    "format": "wav-pcm-s16le-stereo",
+    "sampleRateHz": 48000,
+    "maxSeconds": 120,
+    "maxBytes": 25165824,
+    "tailSeconds": 1,
+    "video": "1280x720-h264-aac-disabled"
+  },
+  "tolerances": {
+    "cueTimeMs": 50,
+    "peakDbfs": 0.5,
+    "integratedLufs": 1.0,
+    "appliedOnBarDelta": 0
+  },
+  "timelineEvents": [
+    "pairing",
+    "audio_unlock",
+    "sample_readiness",
+    "first_audible_bar",
+    "command_receipt",
+    "execution",
+    "audible_change",
+    "restored_control"
+  ]
+}
