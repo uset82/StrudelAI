@@ -385,3 +385,34 @@ Tracks sequential execution of the `#studio=arrange` Living Arrangement Studio u
 - [x] **SC1.16** Passed live Home 4-turn Salsa + sub-bass + sabor + más sabor Playwright replay (`0` cold `AudioContext`/`Worker`, post-limiter `-14.8 LUFS`, `-0.6 dBTP`, `0.9337` peak, all 4 stems balanced `-26.32` to `-19.81 dB`) and `npm run test:browser` (`30/30` PASS, `0` failed).
 - [x] **SC1.17** Updated `taskplan.md` and `walkthrough.md` Part III with before/after Strudel code and measured verification metrics.
 - [x] **SC1.18** Committed, pushed `agy/smart-coding-chat-v2`, opened PR, stopped dev server, cleaned `scratch/`, switched back to clean `main`, and released `../.delegator` claim.
+
+
+---
+
+# Phased Parallel Live AI DJ & World Championship Master Task Plan (`DJ4.00–DJ4.96`)
+
+Supervised by **Antigravity (`[AG]`)** using `uset82/thedelegator` v0.4.0 on `D:\Proyectos\StrudelAI-main\StrudelAI-main` (`agy/live-dj-championship-v4`), executing in parallel across **WorkBuddy (`[WB]`)**, **DeepSeek (`[DS]`)**, and **ZCode (`[ZC]`)** with strictly disjoint file lanes. Contracts: `src/lib/dj/dj4Contracts.ts`. Tailored agent prompts: `docs/LIVE_DJ_DELEGATION_HANDOFF.md`.
+
+## Phase 0 — `thedelegator` Setup, Delta Audit, Baseline & Frozen Contracts (`[AG]`)
+- [x] **DJ4.00 · `[AG]`** Sync `origin/main` (`3006eaf`), branch `agy/live-dj-championship-v4`, author disjoint repo-root `agents.manifest.json`, update `.gitignore`, install IDE hooks (`thedelegator install-hooks`), and verify `thedelegator doctor` (`4 agents, lanes verified disjoint`).
+- [x] **DJ4.01 · `[AG]`** Complete commit-by-commit delta audit (`2be1b9b -> 3006eaf`) in `docs/handoffs/dj4/antigravity/baseline-delta-audit.md` (verifying `latencyHint: 0.03`, separate `duckNode`, `aetherVowelGain`, and `packTuning.ts` already landed).
+- [ ] **DJ4.02 · `[AG]`** Start shared dev server (`http://127.0.0.1:3184`, `AETHER_HOSTED_PAIRING=1`) and capture unmodified baseline reference take (`arena-festive-deep-house-64`).
+- [x] **DJ4.03 · `[AG]`** Publish frozen cross-lane contracts in `src/lib/dj/dj4Contracts.ts` + `test_dj4_agy_contracts.ts` and commit `docs/LIVE_DJ_DELEGATION_HANDOFF.md`.
+- [ ] **DJ4.04 · `[AG]`** Archive unstarted `CH*` mailbox items cleanly, dispatch tracked Wave-1 tasks (`WB-W1`, `DS-W1`, `ZC-W1`) via `thedelegator assign`, and verify `thedelegator receipts`.
+
+## Phase 1 (Parallel Wave 1) — Resilience, FOH `StudioEars` v3, Crate/Demucs Prep & UI Shell
+- [ ] **DJ4.05–DJ4.19 · `[WB]` (`WB-W1`)** Monotonic timeline (`performanceTimeline.ts`), `scheduled -> applied` ack fix + isolated `commandUpdateResults[]` (`service.ts`, `types.ts`, `browser-perform.ts`), 4-band FOH `< 60 Hz` sub-bass + post-limiter + 2-bar delta (`ears.ts`), `speakerHealth.ts`, `.duck()`/vowel/`packTuning` regression guards + 22 CC0 sample fallback, verified in `test_dj4_workbuddy_w1.ts`.
+- [ ] **DJ4.20–DJ4.29 · `[DS]` (`DS-W1`)** Open-source audit (`dj-crate-open-source-audit.md`), permissioned frozen `crateManifest.ts`, offline Demucs 4-stem splitter + verifier (`tools/dj-crate/prepare-crate.py`), offline generator adapter (`synth-crate-adapter.py`), verified `bench/live-dj/crates/season1-cc0/`, `STUDIO_MCP_V1_4_SPEC.md`, and `hosted_studio_hud` (`hostedLanes.ts`, `mcp.ts`), verified in `test_dj4_deepseek_w1.ts`.
+- [ ] **DJ4.30–DJ4.36 · `[ZC]` (`ZC-W1`)** `StudioPairingPanel.tsx` `commandUpdateResults[]` queue eviction + controller ownership banner, `LiveTakePanel.tsx` editor viewport split fix + `< 60 Hz` FOH HUD, `src/components/dj/{DjStemStrip,DjCrateBrowserPanel,DjKeyLockBadge,DjHybridMasterHud}`, and `strudelDeckPerformance.ts`, verified in `test_dj4_zcode_w1.ts`.
+- [ ] **DJ4.37–DJ4.42 · `[AG]` (Gate 1)** Per-commit lane audit, re-run Wave-1 unit/type/lint suites, decouple `SonicInterface.tsx` `liveTakeKey` per-bar re-render, record `thedelegator decide`, and assign Wave 2 (`WB-W2`, `DS-W2`, `ZC-W2`).
+
+## Phase 2 (Parallel Wave 2) — 3-Source Hybrid Booth, `MCP v1.4` Bundles & 3-Round Championship
+- [ ] **DJ4.43–DJ4.51 · `[WB]` (`WB-W2`)** `stemDeckPlayer.ts` (zero double-layer `stereo <-> 4-stem`), chroma key detection (`beatAnalysis.ts`), `AudioWorklet` pitch-lock (`audio-deck.ts`), view-independent `hybridDjEngine.ts` (unified DJ+Code master bus), `readLiveTakeClock()`-aligned 4..32 bar 6-style `transition.ts` + non-4/4 refusal, chunked `> 15 min` `mixRecording.ts`/`showcaseVideoRecorder.ts` + off-air hot-swap, zero-leak `preListenRender.ts` cue preview (`test_dj4_workbuddy_w2.ts`).
+- [ ] **DJ4.52–DJ4.62 · `[DS]` (`DS-W2`)** Full HTTP/stdio/CLI `MCP v1.4` parity (`hosted_crate_browse`, `hosted_deck_perform`, `hosted_cue_preview`, atomic `hosted_bundle_schedule`, `hosted_cue_replace`/`cancel`, `idempotencyKey`, segmented latency), 3-Round Championship (`championship-r1/r2/r3`, encrypted server-held curveballs, Vocal Retention Flip, Opposing Dual Requests, Mid-Transition Recovery), `-14.0 LUFS` `blind-pack.mjs`, Adaptive `championship-rank.mjs` (`84/80/78 -> 80.67`, missing-evidence hold), and `recompute-audit.mjs` (`test_dj4_deepseek_w2.ts`).
+- [ ] **DJ4.63–DJ4.66 · `[ZC]` (`ZC-W2`)** View-independent `DJMixerView.tsx` refactor removing `!active` view-switch transition cancellation (`L1040`, `L2294`, `L2868+`), mounting 4-stem/crate/key-lock/hybrid-master UI + 5-viewport zero-cold-blue Chromium visual QA (`test_dj4_zcode_w2.ts`, `tools/test-dj4-zcode-visual.mjs`).
+- [ ] **DJ4.67–DJ4.72 · `[AG]` (Gate 2)** Per-commit lane audit, wire `hybridDjEngine` + `MCP v1.4` ports in `SonicInterface.tsx`, verify standalone routing & `-1.0 dBFS` limiter, run `npm run build` and Wave-2 verification, record `thedelegator decide`.
+
+## Phase 3 — Joint Hybrid E2E, REA Cross-IDE Parity & Pilot Championship (`[AG]` Lead)
+- [ ] **DJ4.73–DJ4.80 · `[AG]`** Pass Bar 17–25 Hybrid DJ+Code E2E (`tools/test-dj4-agy-hybrid-browser.mjs`, Bar 21 view switch, 4 fault runs, tempo & `7/8` meter guards, vocal-over-Strudel flip, `145 s` 3-track off-air hot-swap) and HTTP/stdio/CLI + REA transport parity.
+- [ ] **DJ4.81–DJ4.86 · `[AG]`** Pass `test-live-take-reconnect.mjs`, full `npm run test:browser -- http://127.0.0.1:3184` (30+ suites), all-instrument Chrome check, 6-minute hybrid endurance, full `tsc`/`lint`/`test:studio*`/`test:music-quality`/`build`, and unmuted speaker + headphone cue listening pass.
+- [ ] **DJ4.87–DJ4.96 · `[AG]`** Execute matched Pilot Championship across `>= 2` `(Model × IDE)` pairs (Rounds 1–3 + `-14.0 LUFS` blind pack + `recompute-audit.mjs` + `thedelegator usage`), sanitize evidence, prune large `scratch/`, publish `walkthrough.md`, open PR for user merge approval, and release workspace.

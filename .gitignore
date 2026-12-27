@@ -81,5 +81,10 @@ NEWCHANGES/**/StrudelAI_Hunyuan_Under150MB.glb
 # Made from the exact voice packages in package-lock.json by tools/prepare-voice-dsp.mjs.
 /public/worklets/voice/vendor/
 
-# Local team file (TheDelegator)
+# Local team file & mailbox (TheDelegator)
 /agents.manifest.json
+/.delegator/
+/claims/
+/.codebuddy/
+/.agents/hooks.json
+/.agents/mcp_config.json
